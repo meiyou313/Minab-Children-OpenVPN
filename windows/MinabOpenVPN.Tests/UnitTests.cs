@@ -207,4 +207,50 @@ public sealed class UnitTests
             try { Directory.Delete(tmp, true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task AppController_BulkImport_HandlesLargeZip_WithoutBlocking()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "minab-import-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new StorageService(tmp);
+            using var app = new AppController(storage);
+
+            var paddedOvpn = SampleOvpn + "\n" + string.Concat(Enumerable.Repeat("# large zip padding line 0123456789abcdef\n", 3200));
+            byte[] zipBytes;
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    var entry = archive.CreateEntry("de-large-01.ovpn", CompressionLevel.NoCompression);
+                    using var sw = new StreamWriter(entry.Open(), Encoding.UTF8);
+                    sw.Write(paddedOvpn);
+                }
+                zipBytes = ms.ToArray();
+            }
+            Assert.True(zipBytes.Length > 120_000);
+
+            var (imported, skipped, failed, uuids) = await app.BulkImportAsync(
+                new[] { ("large-bundle.zip", zipBytes) },
+                targetGroup: "__auto__",
+                autoDetectCountry: true,
+                username: "u",
+                password: "p",
+                skipIpDetection: true);
+
+            Assert.Equal(1, imported);
+            Assert.Equal(0, skipped);
+            Assert.Equal(0, failed);
+            Assert.Single(uuids);
+            Assert.Single(app.Profiles);
+            Assert.Equal("u", app.Profiles[0].Username);
+            Assert.Equal("p", app.Profiles[0].Password);
+            Assert.Single(storage.LoadProfiles());
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { }
+        }
+    }
 }

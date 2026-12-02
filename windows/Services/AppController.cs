@@ -460,7 +460,7 @@ public sealed class AppController : IDisposable
 
         if (!useFixedGroup && autoDetectCountry && !skipIpDetection)
         {
-            await RedetectCountriesAsync(parsed, forceRefresh: false, assignGroups: true);
+            _ = Task.Run(() => RedetectCountriesAsync(parsed, forceRefresh: false, assignGroups: true));
         }
 
         return (parsed.Count, skipped, failed, parsed.Select(p => p.Uuid).ToList());

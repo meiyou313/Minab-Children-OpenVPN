@@ -35,6 +35,25 @@
         window.chrome.webview.postMessage({ id, action, params });
       });
     },
+    callWithFiles(action, params = {}, files = []) {
+      if (!window.chrome || !window.chrome.webview) {
+        return Promise.resolve({ needFallback: true });
+      }
+      const wv = window.chrome.webview;
+      if (!files || files.length === 0 || typeof wv.postMessageWithAdditionalObjects !== "function") {
+        return Promise.resolve({ needFallback: true });
+      }
+      const id = String(reqSeq++);
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        try {
+          wv.postMessageWithAdditionalObjects({ id, action, params }, files);
+        } catch (err) {
+          pending.delete(id);
+          reject(err);
+        }
+      });
+    },
     on(eventName, cb) {
       if (!eventListeners.has(eventName)) eventListeners.set(eventName, []);
       eventListeners.get(eventName).push(cb);
@@ -207,9 +226,15 @@
           };
           const fillBtn = document.getElementById("cred-fill");
           if (fillBtn) {
-            fillBtn.onclick = () => {
-              uInp.value = savedUser;
-              MinabToast(t("minab_fill_saved_creds", "Filled saved credentials"));
+            fillBtn.onclick = async () => {
+              try {
+                const c = await window.MinabBridge.call("getSavedSharedCreds");
+                uInp.value = c.username || savedUser;
+                pInp.value = c.password || "";
+                MinabToast(t("minab_fill_saved_creds", "Filled saved credentials"));
+              } catch (err) {
+                MinabToast(err?.message || String(err));
+              }
             };
           }
           document.getElementById("dlg-cancel").onclick = closeModal;

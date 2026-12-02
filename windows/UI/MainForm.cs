@@ -1,5 +1,7 @@
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -10,6 +12,24 @@ namespace MinabOpenVPN.UI;
 
 public sealed class MainForm : Form
 {
+    private const uint WmClose = 0x0010;
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint dwThreadId, EnumWindowsProc lpfn, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     private readonly AppController _app;
     private readonly WebView2 _webView;
     private readonly WebBridge _bridge;
@@ -44,7 +64,15 @@ public sealed class MainForm : Form
             try { Icon = new Icon(icoPath); } catch { }
         }
 
-        if (_app.Settings.WindowX >= 0 && _app.Settings.WindowY >= 0 && !smokeTest)
+        if (smokeTest)
+        {
+            ShowInTaskbar = false;
+            Opacity = 0;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-2000, -2000);
+            WindowState = FormWindowState.Normal;
+        }
+        else if (_app.Settings.WindowX >= 0 && _app.Settings.WindowY >= 0)
         {
             StartPosition = FormStartPosition.Manual;
             Location = new Point(_app.Settings.WindowX, _app.Settings.WindowY);
@@ -54,12 +82,7 @@ public sealed class MainForm : Form
             StartPosition = FormStartPosition.CenterScreen;
         }
 
-        if (smokeTest)
-        {
-            ShowInTaskbar = false;
-            WindowState = FormWindowState.Minimized;
-        }
-        else if (startMinimized)
+        if (!smokeTest && startMinimized)
         {
             WindowState = FormWindowState.Minimized;
             ShowInTaskbar = !_app.Settings.MinimizeToTray;
@@ -79,6 +102,7 @@ public sealed class MainForm : Form
         _webView = new WebView2
         {
             Dock = DockStyle.Fill,
+            AllowExternalDrop = true,
             DefaultBackgroundColor = Color.FromArgb(245, 245, 250)
         };
         Controls.Add(_webView);
@@ -88,12 +112,14 @@ public sealed class MainForm : Form
 
     private async Task InitAsync()
     {
+        System.Windows.Forms.Timer? smokeDialogTimer = null;
         try
         {
             var userDataDir = Path.Combine(_app.Storage.DataDir, "webview2");
             Directory.CreateDirectory(userDataDir);
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
             await _webView.EnsureCoreWebView2Async(env);
+            _webView.AllowExternalDrop = true;
 
             var webUiDir = Path.Combine(AppContext.BaseDirectory, "WebUI");
             if (!Directory.Exists(webUiDir))
@@ -108,15 +134,45 @@ public sealed class MainForm : Form
 
             _bridge.Attach(_webView.CoreWebView2);
 
+            if (_smokeTest)
+            {
+                var closedHandles = new HashSet<IntPtr>();
+                smokeDialogTimer = new System.Windows.Forms.Timer { Interval = 100 };
+                smokeDialogTimer.Tick += (_, _) =>
+                {
+                    EnumThreadWindows(GetCurrentThreadId(), (hWnd, _) =>
+                    {
+                        if (!IsWindowVisible(hWnd) || closedHandles.Contains(hWnd)) return true;
+                        var sb = new StringBuilder(64);
+                        if (GetClassName(hWnd, sb, sb.Capacity) > 0 && sb.ToString() == "#32770")
+                        {
+                            closedHandles.Add(hWnd);
+                            _bridge.MarkNativeDialogVerified();
+                            PostMessage(hWnd, WmClose, IntPtr.Zero, IntPtr.Zero);
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                };
+                smokeDialogTimer.Start();
+            }
+
             var initTask = _app.InitializeAsync();
-            _webView.Source = new Uri("https://minab.local/index.html");
+            _webView.Source = new Uri(_smokeTest ? "https://minab.local/index.html?smoke=1" : "https://minab.local/index.html");
 
             if (_smokeTest)
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
-                var completed = await Task.WhenAny(_bridge.SmokeTestTask, Task.Delay(18000, cts.Token));
-                bool ok = completed == _bridge.SmokeTestTask && _bridge.SmokeTestTask.Result;
-                Console.WriteLine(ok ? "SMOKE_TEST_OK" : "SMOKE_TEST_FAIL");
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var completed = await Task.WhenAny(_bridge.SmokeTestTask, Task.Delay(25000, cts.Token));
+                smokeDialogTimer?.Stop();
+                smokeDialogTimer?.Dispose();
+                smokeDialogTimer = null;
+
+                bool jsOk = completed == _bridge.SmokeTestTask && _bridge.SmokeTestTask.Result.Ok;
+                bool ok = jsOk && _bridge.NativeDialogVerified;
+                var detail = completed == _bridge.SmokeTestTask ? _bridge.SmokeTestTask.Result.Detail : "timeout";
+                Console.WriteLine(ok
+                    ? $"SMOKE_TEST_OK ({detail})"
+                    : $"SMOKE_TEST_FAIL: jsOk={jsOk} dialogVerified={_bridge.NativeDialogVerified} detail={detail}");
                 Environment.ExitCode = ok ? 0 : 1;
                 _allowExit = true;
                 Application.Exit();
@@ -131,6 +187,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            smokeDialogTimer?.Stop();
+            smokeDialogTimer?.Dispose();
             _app.Diag.RecordCrash(ex, "MainForm.InitAsync");
             if (_smokeTest)
             {

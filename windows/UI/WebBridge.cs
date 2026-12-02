@@ -21,9 +21,12 @@ public sealed class WebBridge
     private readonly Action<bool> _setWidgetVisible;
     private readonly Action _syncTray;
     private CoreWebView2? _webView;
-    private readonly TaskCompletionSource<bool> _smokeTcs = new();
+    private readonly TaskCompletionSource<(bool Ok, string Detail)> _smokeTcs = new();
 
-    public Task<bool> SmokeTestTask => _smokeTcs.Task;
+    public Task<(bool Ok, string Detail)> SmokeTestTask => _smokeTcs.Task;
+    public bool NativeDialogVerified { get; private set; }
+
+    public void MarkNativeDialogVerified() => NativeDialogVerified = true;
 
     public WebBridge(
         AppController app,
@@ -63,30 +66,65 @@ public sealed class WebBridge
             Send();
     }
 
-    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        string id = string.Empty;
+        string rawJson;
+        var additionalPaths = new List<string>();
         try
         {
-            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            rawJson = e.WebMessageAsJson;
+            if (e.AdditionalObjects != null)
+            {
+                foreach (var obj in e.AdditionalObjects)
+                {
+                    if (obj is CoreWebView2File fileObj && !string.IsNullOrEmpty(fileObj.Path))
+                        additionalPaths.Add(fileObj.Path);
+                }
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        if (_hostForm.IsDisposed) return;
+        try
+        {
+            // Yield off WebView2 COM callback before running modal file dialogs or async dispatch
+            _hostForm.BeginInvoke(new Action(() => _ = HandleMessageAsync(rawJson, additionalPaths)));
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task HandleMessageAsync(string rawJson, List<string> additionalPaths)
+    {
+        string id = string.Empty;
+        string action = string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
             var root = doc.RootElement;
             id = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-            var action = root.TryGetProperty("action", out var actEl) ? actEl.GetString() ?? "" : "";
+            action = root.TryGetProperty("action", out var actEl) ? actEl.GetString() ?? "" : "";
             var p = root.TryGetProperty("params", out var pEl) ? pEl : default;
 
             if (action == "smokeReady")
             {
                 bool ok = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("ok", out var okEl) && okEl.GetBoolean();
-                _smokeTcs.TrySetResult(ok);
+                var detail = Str(p, "detail");
+                _smokeTcs.TrySetResult((ok, detail));
                 Reply(id, true, new { acknowledged = true }, null);
                 return;
             }
 
-            var result = await DispatchAsync(action, p);
+            var result = await DispatchAsync(action, p, additionalPaths);
             Reply(id, true, result, null);
         }
         catch (Exception ex)
         {
+            _app.Diag.Breadcrumb($"BRIDGE ERR {action}: {ex.Message}");
             Reply(id, false, null, ex.Message);
         }
     }
@@ -99,18 +137,32 @@ public sealed class WebBridge
 
     private Task<object?> OnUiAsync(Func<object?> func)
     {
-        if (!_hostForm.InvokeRequired)
-            return Task.FromResult(func());
         var tcs = new TaskCompletionSource<object?>();
+        if (_hostForm.IsDisposed)
+        {
+            tcs.TrySetException(new ObjectDisposedException(nameof(Form)));
+            return tcs.Task;
+        }
         _hostForm.BeginInvoke(() =>
         {
-            try { tcs.SetResult(func()); }
-            catch (Exception ex) { tcs.SetException(ex); }
+            try { tcs.TrySetResult(func()); }
+            catch (Exception ex) { tcs.TrySetException(ex); }
         });
         return tcs.Task;
     }
 
-    private async Task<object?> DispatchAsync(string action, JsonElement p)
+    private async Task<T> ShowDialogOnUiAsync<T>(Func<T> func)
+    {
+        var res = await OnUiAsync(() =>
+        {
+            if (_hostForm.Visible && _hostForm.WindowState != FormWindowState.Minimized)
+                _hostForm.Activate();
+            return func();
+        });
+        return res is T typed ? typed : default!;
+    }
+
+    private async Task<object?> DispatchAsync(string action, JsonElement p, List<string> additionalPaths)
     {
         switch (action)
         {
@@ -211,24 +263,45 @@ public sealed class WebBridge
                 var pass = Str(p, "password");
                 bool skipIp = Bool(p, "skipIp");
 
-                var picked = await OnUiAsync(() =>
+                var picked = await ShowDialogOnUiAsync(() =>
                 {
                     using var ofd = new OpenFileDialog
                     {
                         Multiselect = true,
+                        CheckFileExists = true,
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         Title = isZip ? "Select .zip archives" : "Select .ovpn / .conf files",
                         Filter = isZip
                             ? "ZIP Archives (*.zip)|*.zip|All Files (*.*)|*.*"
                             : "OpenVPN Configs (*.ovpn;*.conf;*.zip)|*.ovpn;*.conf;*.zip|All Files (*.*)|*.*"
                     };
                     return ofd.ShowDialog(_hostForm) == DialogResult.OK ? ofd.FileNames : Array.Empty<string>();
-                }) as string[] ?? Array.Empty<string>();
+                });
 
                 if (picked.Length == 0) return new { cancelled = true };
                 var inputs = picked.Select(f => (Path.GetFileName(f), File.ReadAllBytes(f))).ToList();
                 var (imported, skipped, failed, importedUuids) = await _app.BulkImportAsync(
                     inputs, group, autoDetect, user, pass, skipIp);
                 return new { cancelled = false, imported, skipped, failed, importedUuids };
+            }
+
+            case "importDroppedPaths":
+            {
+                if (additionalPaths.Count == 0)
+                    return new { needFallback = true };
+
+                var group = Str(p, "group");
+                bool autoDetect = Bool(p, "autoDetect", true);
+                var user = Str(p, "username");
+                var pass = Str(p, "password");
+                bool skipIp = Bool(p, "skipIp");
+                var inputs = CollectDroppedInputs(additionalPaths);
+                if (inputs.Count == 0)
+                    return new { needFallback = false, imported = 0, skipped = 0, failed = 0, importedUuids = Array.Empty<string>() };
+                var (imported, skipped, failed, importedUuids) = await _app.BulkImportAsync(
+                    inputs, group, autoDetect, user, pass, skipIp);
+                return new { needFallback = false, imported, skipped, failed, importedUuids };
             }
 
             case "importDroppedFiles":
@@ -278,15 +351,18 @@ public sealed class WebBridge
 
             case "pickBackupInspect":
             {
-                var path = await OnUiAsync(() =>
+                var path = await ShowDialogOnUiAsync(() =>
                 {
                     using var ofd = new OpenFileDialog
                     {
+                        CheckFileExists = true,
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         Title = "Select Minab Backup ZIP",
                         Filter = "Minab Backup ZIP (*.zip)|*.zip|All Files (*.*)|*.*"
                     };
                     return ofd.ShowDialog(_hostForm) == DialogResult.OK ? ofd.FileName : "";
-                }) as string ?? "";
+                });
                 if (string.IsNullOrEmpty(path)) return new { cancelled = true };
                 var bytes = File.ReadAllBytes(path);
                 var preview = BackupService.InspectBackup(bytes);
@@ -319,16 +395,18 @@ public sealed class WebBridge
                     ? BackupService.BuildShareZipFileName(scopeType, scopeLabel, targets.Count)
                     : BackupService.BuildBackupFileName(scopeType, scopeLabel, targets.Count);
 
-                var dest = await OnUiAsync(() =>
+                var dest = await ShowDialogOnUiAsync(() =>
                 {
                     using var sfd = new SaveFileDialog
                     {
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         FileName = suggested,
                         Filter = "ZIP Archive (*.zip)|*.zip",
                         DefaultExt = "zip"
                     };
                     return sfd.ShowDialog(_hostForm) == DialogResult.OK ? sfd.FileName : "";
-                }) as string ?? "";
+                });
 
                 if (string.IsNullOrEmpty(dest)) return new { cancelled = true };
                 using (var fs = File.Create(dest))
@@ -346,16 +424,18 @@ public sealed class WebBridge
                 var prof = _app.FindProfile(Str(p, "uuid"));
                 if (prof == null) return new { saved = false };
                 var suggested = BackupService.BuildSingleOvpnFileName(prof);
-                var dest = await OnUiAsync(() =>
+                var dest = await ShowDialogOnUiAsync(() =>
                 {
                     using var sfd = new SaveFileDialog
                     {
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         FileName = suggested,
                         Filter = "OpenVPN Profile (*.ovpn)|*.ovpn",
                         DefaultExt = "ovpn"
                     };
                     return sfd.ShowDialog(_hostForm) == DialogResult.OK ? sfd.FileName : "";
-                }) as string ?? "";
+                });
                 if (string.IsNullOrEmpty(dest)) return new { cancelled = true };
                 File.WriteAllText(dest, OvpnParser.BuildCleanExportOvpn(prof), Encoding.UTF8);
                 return new { saved = true, path = dest };
@@ -718,16 +798,18 @@ public sealed class WebBridge
             case "saveDiagnosticsTxt":
             {
                 var fname = $"Minab-DebugLog_v{AppConstants.VersionName}_{BackupService.FormatTimestampForFile(DateTime.Now)}.txt";
-                var dest = await OnUiAsync(() =>
+                var dest = await ShowDialogOnUiAsync(() =>
                 {
                     using var sfd = new SaveFileDialog
                     {
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         FileName = fname,
                         Filter = "Text Log (*.txt)|*.txt",
                         DefaultExt = "txt"
                     };
                     return sfd.ShowDialog(_hostForm) == DialogResult.OK ? sfd.FileName : "";
-                }) as string ?? "";
+                });
                 if (string.IsNullOrEmpty(dest)) return new { cancelled = true };
                 var content = _app.Diag.BuildFullReport(_app.Profiles.Count, _app.Vpn.GetOpenVpnVersionLabel());
                 File.WriteAllText(dest, content, Encoding.UTF8);
@@ -744,6 +826,20 @@ public sealed class WebBridge
             case "clearDiagnostics":
                 _app.Diag.ClearAllLogs();
                 return new { ok = true };
+
+            case "getSavedSharedCreds":
+            {
+                var (u, pw) = _app.Storage.LoadSharedCredentials();
+                return new { username = u, password = pw };
+            }
+
+            case "logClientError":
+            {
+                var msg = Str(p, "message");
+                if (!string.IsNullOrWhiteSpace(msg))
+                    _app.Diag.Breadcrumb("UI ERR: " + msg);
+                return new { ok = true };
+            }
 
             case "runOpenSslSpeed":
                 return new { output = await _app.Vpn.RunOpenSslSpeedAsync() };
@@ -772,15 +868,18 @@ public sealed class WebBridge
 
             case "browseOpenVpnExe":
             {
-                var chosen = await OnUiAsync(() =>
+                var chosen = await ShowDialogOnUiAsync(() =>
                 {
                     using var ofd = new OpenFileDialog
                     {
+                        CheckFileExists = true,
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
                         Title = "Select openvpn.exe",
                         Filter = "openvpn.exe|openvpn.exe|Executable (*.exe)|*.exe"
                     };
                     return ofd.ShowDialog(_hostForm) == DialogResult.OK ? ofd.FileName : "";
-                }) as string ?? "";
+                });
                 if (!string.IsNullOrEmpty(chosen))
                 {
                     _app.Settings.CustomOpenVpnPath = chosen;
@@ -792,6 +891,41 @@ public sealed class WebBridge
             default:
                 throw new InvalidOperationException($"Unknown action: {action}");
         }
+    }
+
+    private static List<(string FileName, byte[] Bytes)> CollectDroppedInputs(IEnumerable<string> paths)
+    {
+        const int maxFiles = 500;
+        var inputs = new List<(string FileName, byte[] Bytes)>();
+        foreach (var path in paths)
+        {
+            if (inputs.Count >= maxFiles) break;
+            try
+            {
+                if (File.Exists(path))
+                {
+                    inputs.Add((Path.GetFileName(path), File.ReadAllBytes(path)));
+                }
+                else if (Directory.Exists(path))
+                {
+                    foreach (var f in Directory.EnumerateFiles(path, "*.*", SearchOption.AllDirectories))
+                    {
+                        if (inputs.Count >= maxFiles) break;
+                        var ext = Path.GetExtension(f);
+                        if (ext.Equals(".ovpn", StringComparison.OrdinalIgnoreCase) ||
+                            ext.Equals(".conf", StringComparison.OrdinalIgnoreCase) ||
+                            ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                        {
+                            inputs.Add((Path.GetFileName(f), File.ReadAllBytes(f)));
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+        return inputs;
     }
 
     private List<VpnProfile> ResolveTargets(List<string> uuids)

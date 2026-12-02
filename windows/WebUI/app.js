@@ -51,11 +51,44 @@
   let redetectProgress = null;
   let durationTimer = null;
   let bootError = null;
+  let runtimeErrors = [];
   let activeDiagOverlayTab = null;
+  let redetectRenderFn = null;
 
-  window.addEventListener("error", (ev) => {
-    bootError = ev.message || "JS Error";
-  });
+  function reportClientError(err) {
+    const msg = err?.message || String(err || "Unknown error");
+    if (!bootError) bootError = msg;
+    runtimeErrors.push(msg);
+    try {
+      B.call("logClientError", { message: msg }).catch(() => {});
+    } catch {}
+  }
+
+  window.addEventListener("error", (ev) => reportClientError(ev.error || ev.message));
+  window.addEventListener("unhandledrejection", (ev) => reportClientError(ev.reason));
+
+  function uint8ToBase64(bytes) {
+    let bin = "";
+    const chunkSize = 0x4000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      bin += String.fromCharCode.apply(null, slice);
+    }
+    return btoa(bin);
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const str = String(reader.result || "");
+        const comma = str.indexOf(",");
+        resolve(comma >= 0 ? str.slice(comma + 1) : str);
+      };
+      reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+  }
 
   // --- Theme & Locale ---
   function applyTheme(themeMode) {
@@ -843,8 +876,13 @@
       title: isShare ? T("minab_configs_share_short", "Share") : T("minab_configs_backup_scope_title", "Back up configs"),
       options: opts,
       onSelect: async (o) => {
-        const res = await B.call("saveBackup", { scopeType: o.value, scopeLabel: o.labelText, uuids: o.uuids, isShare });
-        if (res.saved) MinabToast(`Saved ${res.count} configs`);
+        try {
+          const res = await B.call("saveBackup", { scopeType: o.value, scopeLabel: o.labelText, uuids: o.uuids, isShare });
+          if (res.saved) MinabToast(`Saved ${res.count} configs`);
+          else if (res.error) MinabToast(res.error);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
       },
     });
   }
@@ -1122,7 +1160,14 @@
     };
     document.getElementById("set-adv-toggle").onclick = () => { advancedOpen = !advancedOpen; renderSettings(); };
     if (advancedOpen) {
-      document.getElementById("set-ovpn-exe").onclick = async () => { await B.call("browseOpenVpnExe"); reloadState(); };
+      document.getElementById("set-ovpn-exe").onclick = async () => {
+        try {
+          await B.call("browseOpenVpnExe");
+          await reloadState();
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
+      };
       document.getElementById("set-data-dir").onclick = () => B.call("openDataFolder");
       document.getElementById("set-ossl-row").onclick = async () => {
         MinabToast("Running OpenSSL benchmark (~2s)...");
@@ -1208,10 +1253,42 @@
     let targetGroup = "__auto__";
     let skipIp = false;
     let lastSummary = null;
+    let urlInput = "";
+    let sharedUser = "";
+    let sharedPass = "";
     const cats = (appState?.categories || []).map((c) => c.name).filter((c) => c !== "Uncategorized");
 
+    const renderRedetectSlot = () => {
+      const slot = document.getElementById("bi-redetect-slot");
+      if (!slot) return;
+      if (!redetectProgress?.running) {
+        slot.innerHTML = "";
+        return;
+      }
+      slot.innerHTML = `
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span id="bi-redetect-label">🌐 ${E(T("minab_import_categorising", "Detecting countries… %1$d / %2$d", redetectProgress.done, redetectProgress.total))}</span>
+            <button class="btn-cancel-test" id="bi-skip-ip">${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</button>
+          </div>
+        </div>`;
+      const skipBtn = document.getElementById("bi-skip-ip");
+      if (skipBtn) skipBtn.onclick = () => B.call("cancelRedetectIp").catch(() => {});
+    };
+
+    const closeBulkOverlay = () => {
+      activeDiagOverlayTab = null;
+      redetectRenderFn = null;
+      host.classList.add("hidden");
+    };
+
     const draw = () => {
+      activeDiagOverlayTab = null;
+      redetectRenderFn = renderRedetectSlot;
       host.classList.remove("hidden");
+      const adminHint = appState?.isAdmin
+        ? `<div style="font-size:10px;color:var(--busy);margin-top:4px;">${E(T("win_drop_admin_hint", "Running as Admin: Explorer drag-drop may be blocked by Windows — click here or pick files below."))}</div>`
+        : "";
       host.innerHTML = `
         <div class="overlay-head">
           <span style="font-weight:700;font-size:15px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
@@ -1225,16 +1302,13 @@
               <button class="btn btn-primary btn-sm" id="bi-done-home" style="width:100%;">${E(T("minab_bulk_back_home", "Done · Back to menu"))}</button>
             </div>` : ""}
 
-          ${redetectProgress?.running ? `
-            <div class="card">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span id="bi-redetect-label">🌐 ${E(T("minab_import_categorising", "Detecting countries… %1$d / %2$d", redetectProgress.done, redetectProgress.total))}</span>
-                <button class="btn-cancel-test" id="bi-skip-ip">${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</button>
-              </div>
-            </div>` : ""}
+          <div id="bi-redetect-slot"></div>
 
           <div class="card">
-            <div class="drop-zone" id="bi-drop">${E(T("win_drop_hint", "Drag & drop .ovpn / .zip files here"))}</div>
+            <div class="drop-zone" id="bi-drop">
+              <div>${E(T("win_drop_hint", "Drag & drop .ovpn / .zip files here"))}</div>
+              ${adminHint}
+            </div>
             <div class="action-row" style="margin-bottom:0;">
               <button class="btn btn-primary" id="bi-pick-ovpn">${E(T("minab_pick_files", "Select .ovpn files"))}</button>
               <button class="btn btn-outline" id="bi-pick-zip">${E(T("minab_pick_zip", "Select .zip"))}</button>
@@ -1257,7 +1331,7 @@
           <div class="card">
             <div class="settings-card-title">${E(T("minab_bulk_step_more", "Link import & backup"))}</div>
             <div style="display:flex;gap:6px;margin-bottom:8px;">
-              <input class="input-box" id="bi-url-inp" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" />
+              <input class="input-box" id="bi-url-inp" value="${E(urlInput)}" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" />
               <button class="btn btn-outline btn-sm" id="bi-fetch-url">${E(T("minab_fetch_url", "Fetch"))}</button>
             </div>
             <button class="btn btn-outline btn-sm" id="bi-restore-btn" style="width:100%;">📦 ${E(T("minab_restore_backup", "Restore backup"))}</button>
@@ -1266,18 +1340,20 @@
           <div class="card">
             <div class="settings-card-title">${E(T("minab_bulk_step_login", "Shared login (optional)"))}</div>
             <div class="scope-box scope-green">${E(T("minab_bulk_credentials_scope_new", "Applies only to configs imported right now"))}</div>
-            <input class="input-box" id="bi-user" placeholder="${E(T("minab_username", "Username"))}" style="margin-bottom:6px;" />
-            <input class="input-box" id="bi-pass" type="password" placeholder="${E(T("minab_password", "Password"))}" />
+            <input class="input-box" id="bi-user" value="${E(sharedUser)}" placeholder="${E(T("minab_username", "Username"))}" style="margin-bottom:6px;" />
+            <input class="input-box" id="bi-pass" value="${E(sharedPass)}" type="password" placeholder="${E(T("minab_password", "Password"))}" />
           </div>
         </div>
       `;
 
-      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
-      activeDiagOverlayTab = tab;
+      renderRedetectSlot();
+      document.getElementById("ov-close").onclick = closeBulkOverlay;
       const doneBtn = document.getElementById("bi-done-home");
-      if (doneBtn) doneBtn.onclick = () => host.classList.add("hidden");
-      const skipBtn = document.getElementById("bi-skip-ip");
-      if (skipBtn) skipBtn.onclick = () => B.call("cancelRedetectIp");
+      if (doneBtn) doneBtn.onclick = closeBulkOverlay;
+
+      document.getElementById("bi-url-inp").oninput = (e) => { urlInput = e.target.value; };
+      document.getElementById("bi-user").oninput = (e) => { sharedUser = e.target.value; };
+      document.getElementById("bi-pass").oninput = (e) => { sharedPass = e.target.value; };
 
       document.getElementById("bi-group-sel").onchange = (e) => {
         if (e.target.value === "__new__") {
@@ -1295,10 +1371,10 @@
       const handleImportRes = async (res) => {
         if (!res || res.cancelled) return;
         lastSummary = res;
+        const uVal = sharedUser.trim();
+        const pVal = sharedPass;
         await reloadState();
         draw();
-        const uVal = document.getElementById("bi-user")?.value.trim();
-        const pVal = document.getElementById("bi-pass")?.value;
         if (res.imported > 0 && !uVal && !pVal && res.importedUuids?.length) {
           D.showCredentials({
             title: T("minab_configs_login_btn", "Set username & password"),
@@ -1308,85 +1384,100 @@
             state: appState,
             onDone: reloadState,
           });
+        } else if (res.imported === 0 && (res.failed > 0 || res.skipped > 0)) {
+          MinabToast(T("minab_bulk_done_detail", "%1$d imported · %2$d skipped · %3$d failed", res.imported, res.skipped, res.failed));
         }
       };
 
+      const buildImportPayload = () => ({
+        group: targetGroup,
+        autoDetect: targetGroup === "__auto__",
+        username: sharedUser.trim(),
+        password: sharedPass,
+        skipIp,
+      });
+
       document.getElementById("bi-pick-ovpn").onclick = async () => {
-        const res = await B.call("pickAndImportFiles", {
-          isZip: false,
-          group: targetGroup,
-          autoDetect: targetGroup === "__auto__",
-          username: document.getElementById("bi-user").value.trim(),
-          password: document.getElementById("bi-pass").value,
-          skipIp,
-        });
-        handleImportRes(res);
+        try {
+          const res = await B.call("pickAndImportFiles", { isZip: false, ...buildImportPayload() });
+          await handleImportRes(res);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
       };
       document.getElementById("bi-pick-zip").onclick = async () => {
-        const res = await B.call("pickAndImportFiles", {
-          isZip: true,
-          group: targetGroup,
-          autoDetect: targetGroup === "__auto__",
-          username: document.getElementById("bi-user").value.trim(),
-          password: document.getElementById("bi-pass").value,
-          skipIp,
-        });
-        handleImportRes(res);
+        try {
+          const res = await B.call("pickAndImportFiles", { isZip: true, ...buildImportPayload() });
+          await handleImportRes(res);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
       };
       document.getElementById("bi-fetch-url").onclick = async () => {
-        const url = document.getElementById("bi-url-inp").value.trim();
+        const url = urlInput.trim();
         if (!url) return;
-        const res = await B.call("importFromUrl", {
-          url,
-          group: targetGroup,
-          autoDetect: targetGroup === "__auto__",
-          username: document.getElementById("bi-user").value.trim(),
-          password: document.getElementById("bi-pass").value,
-          skipIp,
-        });
-        handleImportRes(res);
+        try {
+          const res = await B.call("importFromUrl", { url, ...buildImportPayload() });
+          await handleImportRes(res);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
       };
       document.getElementById("bi-restore-btn").onclick = async () => {
-        const insp = await B.call("pickBackupInspect");
-        if (insp.cancelled) return;
-        if (!insp.preview?.wasBackup) return MinabToast("Selected ZIP does not contain minab-backup.json");
-        D.confirm({
-          title: T("minab_restore_preview_title", "Backup details"),
-          message: T("minab_restore_preview_msg", "Scope: %1$s\nServers: %2$d\nExported: %3$s\n\nCredentials are never stored in backup files.", insp.preview.scopeLabel, insp.preview.profileCount, insp.preview.exportedAtFormatted),
-          positiveText: T("minab_restore_backup", "Restore backup"),
-          onConfirm: async () => {
-            const rr = await B.call("restoreBackup", { path: insp.path });
-            if (rr.ok) {
-              lastSummary = { imported: rr.result.imported, skipped: rr.result.skippedDuplicates, failed: rr.result.failed };
-              await reloadState();
-              draw();
-            } else MinabToast(rr.result?.error || "Restore failed");
-          },
-        });
+        try {
+          const insp = await B.call("pickBackupInspect");
+          if (insp.cancelled) return;
+          if (!insp.preview?.wasBackup) return MinabToast("Selected ZIP does not contain minab-backup.json");
+          D.confirm({
+            title: T("minab_restore_preview_title", "Backup details"),
+            message: T("minab_restore_preview_msg", "Scope: %1$s\nServers: %2$d\nExported: %3$s\n\nCredentials are never stored in backup files.", insp.preview.scopeLabel, insp.preview.profileCount, insp.preview.exportedAtFormatted),
+            positiveText: T("minab_restore_backup", "Restore backup"),
+            onConfirm: async () => {
+              try {
+                const rr = await B.call("restoreBackup", { path: insp.path });
+                if (rr.ok) {
+                  lastSummary = { imported: rr.result.imported, skipped: rr.result.skippedDuplicates, failed: rr.result.failed };
+                  await reloadState();
+                  draw();
+                } else MinabToast(rr.result?.error || rr.error || "Restore failed");
+              } catch (err) {
+                MinabToast(err?.message || String(err));
+              }
+            },
+          });
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
       };
 
       const drop = document.getElementById("bi-drop");
-      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("dragover"); };
+      drop.onclick = () => document.getElementById("bi-pick-ovpn")?.click();
+      drop.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("dragover"); };
       drop.ondragleave = () => drop.classList.remove("dragover");
       drop.ondrop = async (e) => {
         e.preventDefault();
+        e.stopPropagation();
         drop.classList.remove("dragover");
-        const dropped = Array.from(e.dataTransfer.files || []);
-        const files = [];
-        for (const f of dropped) {
-          const buf = await f.arrayBuffer();
-          const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
-          files.push({ name: f.name, base64: b64 });
+        try {
+          const dropped = Array.from(e.dataTransfer?.files || []);
+          if (dropped.length === 0) {
+            MinabToast("No files detected in drop — use Select buttons below");
+            return;
+          }
+          const payload = buildImportPayload();
+          let res = await B.callWithFiles("importDroppedPaths", payload, dropped);
+          if (res?.needFallback) {
+            const files = [];
+            for (const f of dropped) {
+              const b64 = await fileToBase64(f);
+              if (b64) files.push({ name: f.name, base64: b64 });
+            }
+            res = await B.call("importDroppedFiles", { ...payload, files });
+          }
+          await handleImportRes(res);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
         }
-        const res = await B.call("importDroppedFiles", {
-          files,
-          group: targetGroup,
-          autoDetect: targetGroup === "__auto__",
-          username: document.getElementById("bi-user").value.trim(),
-          password: document.getElementById("bi-pass").value,
-          skipIp,
-        });
-        handleImportRes(res);
       };
     };
     draw();
@@ -1445,7 +1536,7 @@
             </div>`).join("")}
         </div>`;
       document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
-      activeDiagOverlayTab = tab;
+      activeDiagOverlayTab = null;
       const qi = document.getElementById("faq-q");
       qi.oninput = (e) => { q = e.target.value; draw(); const ni = document.getElementById("faq-q"); ni?.focus(); };
       host.querySelectorAll("[data-fcat]").forEach((c) => { c.onclick = () => { cat = c.getAttribute("data-fcat"); draw(); }; });
@@ -1493,7 +1584,14 @@
       activeDiagOverlayTab = tab;
       document.getElementById("diag-gh").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN/issues" });
       host.querySelectorAll("[data-dt]").forEach((b) => { b.onclick = () => { tab = b.getAttribute("data-dt"); draw(); }; });
-      document.getElementById("dg-save").onclick = async () => { const r = await B.call("saveDiagnosticsTxt"); if (r.saved) MinabToast(T("minab_diag_saved_toast", "Saved .txt")); };
+      document.getElementById("dg-save").onclick = async () => {
+        try {
+          const r = await B.call("saveDiagnosticsTxt");
+          if (r.saved) MinabToast(T("minab_diag_saved_toast", "Saved .txt"));
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
+      };
       document.getElementById("dg-copy").onclick = () => B.call("copyText", { text }).then(() => MinabToast(T("minab_diag_copied", "Copied")));
       document.getElementById("dg-clr").onclick = () => D.confirm({
         title: T("minab_crash_clear", "Clear log"),
@@ -1507,6 +1605,7 @@
 
   async function openEditConfigOverlay(uuid) {
     const host = document.getElementById("overlay-host");
+    activeDiagOverlayTab = null;
     const d = await B.call("getProfileDetail", { uuid });
     host.classList.remove("hidden");
     host.innerHTML = `
@@ -1533,8 +1632,15 @@
           <button class="btn btn-primary" id="ed-save">💾 ${E(T("save", "Save"))}</button>
         </div>
       </div>`;
-    document.getElementById("ov-close").onclick = () => host.classList.add("hidden");
-    document.getElementById("ed-exp").onclick = () => B.call("exportSingleOvpn", { uuid });
+    document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
+    document.getElementById("ed-exp").onclick = async () => {
+      try {
+        const r = await B.call("exportSingleOvpn", { uuid });
+        if (r.saved) MinabToast("Exported .ovpn");
+      } catch (err) {
+        MinabToast(err?.message || String(err));
+      }
+    };
     document.getElementById("ed-save").onclick = async () => {
       await B.call("updateProfileDetails", {
         uuid,
@@ -1574,7 +1680,130 @@
     renderActiveTab();
   }
 
+  function buildStoredZipBytes(entryName, contentBytes) {
+    const crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c >>> 0;
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < contentBytes.length; i++) {
+      crc = crcTable[(crc ^ contentBytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    crc = (crc ^ 0xffffffff) >>> 0;
+
+    const nameBytes = new TextEncoder().encode(entryName);
+    const localLen = 30 + nameBytes.length + contentBytes.length;
+    const cdLen = 46 + nameBytes.length;
+    const out = new Uint8Array(localLen + cdLen + 22);
+    const dv = new DataView(out.buffer);
+
+    // Local file header
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, 0, true);
+    dv.setUint16(12, 0x5421, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, contentBytes.length, true);
+    dv.setUint32(22, contentBytes.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    out.set(nameBytes, 30);
+    out.set(contentBytes, 30 + nameBytes.length);
+
+    // Central directory header
+    const cd = localLen;
+    dv.setUint32(cd, 0x02014b50, true);
+    dv.setUint16(cd + 4, 20, true);
+    dv.setUint16(cd + 6, 20, true);
+    dv.setUint16(cd + 8, 0, true);
+    dv.setUint16(cd + 10, 0, true);
+    dv.setUint16(cd + 12, 0, true);
+    dv.setUint16(cd + 14, 0x5421, true);
+    dv.setUint32(cd + 16, crc, true);
+    dv.setUint32(cd + 20, contentBytes.length, true);
+    dv.setUint32(cd + 24, contentBytes.length, true);
+    dv.setUint16(cd + 28, nameBytes.length, true);
+    dv.setUint16(cd + 30, 0, true);
+    dv.setUint16(cd + 32, 0, true);
+    dv.setUint16(cd + 34, 0, true);
+    dv.setUint16(cd + 36, 0, true);
+    dv.setUint32(cd + 38, 0, true);
+    dv.setUint32(cd + 42, 0, true);
+    out.set(nameBytes, cd + 46);
+
+    // End of central directory
+    const eocd = localLen + cdLen;
+    dv.setUint32(eocd, 0x06054b50, true);
+    dv.setUint16(eocd + 4, 0, true);
+    dv.setUint16(eocd + 6, 0, true);
+    dv.setUint16(eocd + 8, 1, true);
+    dv.setUint16(eocd + 10, 1, true);
+    dv.setUint32(eocd + 12, cdLen, true);
+    dv.setUint32(eocd + 16, localLen, true);
+    dv.setUint16(eocd + 20, 0, true);
+    return out;
+  }
+
+  async function runExpandedSmokeTest() {
+    for (const tab of ["home", "configs", "graph", "settings", "about"]) {
+      switchTab(tab);
+    }
+
+    openBulkImportOverlay();
+    const handlersOk =
+      typeof document.getElementById("bi-pick-ovpn")?.onclick === "function" &&
+      typeof document.getElementById("bi-pick-zip")?.onclick === "function" &&
+      typeof document.getElementById("bi-restore-btn")?.onclick === "function" &&
+      typeof document.getElementById("bi-fetch-url")?.onclick === "function" &&
+      typeof document.getElementById("bi-drop")?.ondrop === "function" &&
+      typeof document.getElementById("bi-drop")?.onclick === "function";
+    if (!handlersOk) return { ok: false, detail: "bulk_import_handlers_missing" };
+
+    const sampleOvpn =
+      "client\ndev tun\nproto udp\nremote 198.51.100.42 1194\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n" +
+      "# smoke padding\n".repeat(7000);
+    const zipBytes = buildStoredZipBytes("smoke-de-01.ovpn", new TextEncoder().encode(sampleOvpn));
+    if (zipBytes.length < 100000) return { ok: false, detail: `zip_too_small_${zipBytes.length}` };
+
+    const base64 = uint8ToBase64(zipBytes);
+    const dropRes = await B.call("importDroppedFiles", {
+      files: [{ name: "smoke-large.zip", base64 }],
+      group: "__auto__",
+      autoDetect: false,
+      skipIp: true,
+    });
+    if (dropRes?.imported !== 1) return { ok: false, detail: `drop_import_${dropRes?.imported}` };
+
+    const pickRes = await B.call("pickAndImportFiles", { isZip: false });
+    if (pickRes?.cancelled !== true) return { ok: false, detail: `pick_dialog_unexpected_${JSON.stringify(pickRes)}` };
+
+    openFaqOverlay();
+    const faqOk =
+      typeof document.getElementById("faq-q")?.oninput === "function" &&
+      document.querySelectorAll("[data-fq]").length > 0;
+    if (!faqOk) return { ok: false, detail: "faq_handlers_missing" };
+
+    await openDiagnosticsOverlay("overview");
+    const diagOk = typeof document.getElementById("dg-save")?.onclick === "function";
+    if (!diagOk) return { ok: false, detail: "diag_handlers_missing" };
+
+    document.getElementById("ov-close")?.click();
+    switchTab("home");
+
+    if (runtimeErrors.length > 0) {
+      return { ok: false, detail: `runtime_errors=${runtimeErrors.join("; ")}` };
+    }
+    return { ok: true, detail: `zipBytes=${zipBytes.length},imported=${dropRes.imported}` };
+  }
+
   async function init() {
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+
     document.querySelectorAll(".nav-tab").forEach((b) => {
       b.onclick = () => switchTab(b.getAttribute("data-tab"));
     });
@@ -1644,6 +1873,7 @@
     });
     B.on("redetectProgress", (p) => {
       redetectProgress = p;
+      if (redetectRenderFn) redetectRenderFn();
       const lbl = document.getElementById("bi-redetect-label");
       if (lbl && p) {
         lbl.textContent = p.running
@@ -1664,7 +1894,8 @@
     });
 
     await reloadState();
-    triggerUpdateCheck(false);
+    const isSmoke = new URLSearchParams(location.search).get("smoke") === "1";
+    if (!isSmoke) triggerUpdateCheck(false);
 
     if (durationTimer) clearInterval(durationTimer);
     durationTimer = setInterval(() => {
@@ -1674,8 +1905,14 @@
       }
     }, 1000);
 
-    const ok = !bootError && !!appState && !!document.getElementById("tab-home")?.innerHTML;
-    try { await B.call("smokeReady", { ok }); } catch {}
+    let ok = !bootError && runtimeErrors.length === 0 && !!appState && !!document.getElementById("tab-home")?.innerHTML;
+    let detail = ok ? "ui_loaded" : (bootError || runtimeErrors.join("; "));
+    if (ok && isSmoke) {
+      const smokeRes = await runExpandedSmokeTest();
+      ok = smokeRes.ok;
+      detail = smokeRes.detail;
+    }
+    try { await B.call("smokeReady", { ok, detail }); } catch {}
   }
 
   document.addEventListener("DOMContentLoaded", init);
