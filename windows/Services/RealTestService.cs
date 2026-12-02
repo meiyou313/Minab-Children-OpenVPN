@@ -1,0 +1,468 @@
+using System.Diagnostics;
+using MinabOpenVPN.Core;
+
+namespace MinabOpenVPN.Services;
+
+public sealed class RealTestProgress
+{
+    public string Mode { get; init; } = "none"; // ping | real_ping | real | done | cancelled
+    public int Done { get; init; }
+    public int Total { get; init; }
+    public int Working { get; init; }
+    public int TargetWorking { get; init; }
+    public int EtaSeconds { get; init; }
+    public string CurrentName { get; init; } = string.Empty;
+    public string Detail { get; init; } = string.Empty;
+    public bool Running { get; init; }
+}
+
+public sealed class RealTestService
+{
+    private readonly StorageService _storage;
+    private readonly OpenVpnManager _vpn;
+    private readonly TestHistoryService _history;
+    private readonly DiagnosticsService _diag;
+
+    private CancellationTokenSource? _activeCts;
+    private volatile bool _isRunning;
+    private readonly HashSet<string> _testingUuids = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _lock = new();
+
+    public bool IsRunning => _isRunning;
+
+    public event Action<RealTestProgress>? ProgressChanged;
+    public event Action<HashSet<string>>? TestingUuidsChanged;
+    public event Action? ProfilesUpdated;
+
+    public RealTestService(
+        StorageService storage,
+        OpenVpnManager vpn,
+        TestHistoryService history,
+        DiagnosticsService diag)
+    {
+        _storage = storage;
+        _vpn = vpn;
+        _history = history;
+        _diag = diag;
+    }
+
+    public HashSet<string> GetTestingUuidsSnapshot()
+    {
+        lock (_lock) return new HashSet<string>(_testingUuids, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public void CancelActiveTest()
+    {
+        try { _activeCts?.Cancel(); } catch { }
+    }
+
+    public async Task RunPingTestAsync(
+        List<VpnProfile> allProfiles,
+        IReadOnlyList<VpnProfile> targets)
+    {
+        if (_isRunning || targets.Count == 0) return;
+        _isRunning = true;
+        var cts = new CancellationTokenSource();
+        _activeCts = cts;
+
+        var stale = _storage.LoadStale();
+        var snapshots = ProfileLogicService.CaptureSnapshots(targets);
+        var testedUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var testedProfiles = new List<VpnProfile>();
+
+        // 1. Smart Pre-Test Clear (Ping only, preserve Real)
+        foreach (var p in targets)
+        {
+            p.LastPingMs = -1;
+            p.LastPingTime = 0;
+            p.LastPingResult = string.Empty;
+            stale.PingUuids.Remove(p.Uuid);
+        }
+        _storage.SaveStale(stale);
+        _storage.SaveProfiles(allProfiles);
+        ProfilesUpdated?.Invoke();
+
+        var netTask = _history.CaptureNetworkSnapshotAsync(cts.Token);
+
+        int done = 0;
+        int okCount = 0;
+        int total = targets.Count;
+        string latestName = "";
+
+        ProgressChanged?.Invoke(new RealTestProgress
+        {
+            Mode = "ping",
+            Running = true,
+            Done = 0,
+            Total = total,
+            Working = 0,
+            Detail = $"Testing {total} servers in parallel..."
+        });
+
+        try
+        {
+            using var sem = new SemaphoreSlim(PingTestService.ParallelThreads);
+            var tasks = targets.Select(async p =>
+            {
+                await sem.WaitAsync(cts.Token);
+                try
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    AddTestingUuid(p.Uuid);
+                    var r = await PingTestService.TestOneAsync(p, cts.Token);
+                    if (!cts.IsCancellationRequested)
+                    {
+                        p.LastPingMs = r.Status == PingStatus.Ok ? r.Ms : -1;
+                        p.LastPingTime = r.TimestampMs;
+                        p.LastPingResult = r.DisplayText;
+                        if (!string.IsNullOrEmpty(r.ResolvedIp))
+                            p.ResolvedIp = r.ResolvedIp;
+
+                        lock (_lock)
+                        {
+                            testedUuids.Add(p.Uuid);
+                            testedProfiles.Add(p);
+                            stale.PingUuids.Remove(p.Uuid);
+                            done++;
+                            if (r.Status == PingStatus.Ok) okCount++;
+                            latestName = p.Name;
+                        }
+
+                        ProgressChanged?.Invoke(new RealTestProgress
+                        {
+                            Mode = "ping",
+                            Running = true,
+                            Done = done,
+                            Total = total,
+                            Working = okCount,
+                            CurrentName = latestName
+                        });
+                        ProfilesUpdated?.Invoke();
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally
+                {
+                    RemoveTestingUuid(p.Uuid);
+                    sem.Release();
+                }
+            }).ToList();
+
+            await Task.WhenAll(tasks);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            ClearTestingUuids();
+            bool cancelled = cts.IsCancellationRequested;
+            if (testedProfiles.Count > 0)
+            {
+                NetworkSnapshotInfo? snap = null;
+                try { snap = await netTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+                _history.RecordTestRun(false, "ping", snap, testedProfiles, testedProfiles.Count, okCount);
+            }
+
+            // Restore untested profiles as muted small gray badges
+            ProfileLogicService.RestoreUntestedPing(targets, testedUuids, snapshots, stale);
+            _storage.SaveStale(stale);
+            _storage.SaveProfiles(allProfiles);
+            _isRunning = false;
+            _activeCts = null;
+
+            ProfilesUpdated?.Invoke();
+            ProgressChanged?.Invoke(new RealTestProgress
+            {
+                Mode = cancelled ? "cancelled" : "done",
+                Running = false,
+                Done = done,
+                Total = total,
+                Working = okCount,
+                Detail = cancelled ? "Ping test cancelled" : $"Ping done · {okCount} of {total} responded"
+            });
+        }
+    }
+
+    public async Task RunRealTestAsync(
+        List<VpnProfile> allProfiles,
+        IReadOnlyList<VpnProfile> targets)
+    {
+        if (_isRunning || targets.Count == 0) return;
+        if (!OpenVpnManager.IsAdministrator())
+        {
+            ProgressChanged?.Invoke(new RealTestProgress
+            {
+                Mode = "cancelled",
+                Running = false,
+                Detail = "Administrator access required for Real Test"
+            });
+            return;
+        }
+
+        _isRunning = true;
+        var cts = new CancellationTokenSource();
+        _activeCts = cts;
+
+        var settings = _storage.LoadSettings();
+        int waitSeconds = settings.RealTestWaitSeconds;
+        int targetWorking = Math.Min(targets.Count, settings.RealTestMaxServers);
+        string testUrl = settings.RealTestUrl;
+        bool testUnpinged = settings.RealTestUnpinged;
+
+        var stale = _storage.LoadStale();
+        var snapshots = ProfileLogicService.CaptureSnapshots(targets);
+        bool runPingPhase = ShouldRunPingPhase(targets, testUnpinged);
+
+        // 1. Smart Pre-Test Clear
+        foreach (var p in targets)
+        {
+            p.LastRealMs = -1;
+            p.LastRealTime = 0;
+            p.LastRealResult = string.Empty;
+            stale.RealUuids.Remove(p.Uuid);
+            if (runPingPhase)
+            {
+                p.LastPingMs = -1;
+                p.LastPingTime = 0;
+                p.LastPingResult = string.Empty;
+                stale.PingUuids.Remove(p.Uuid);
+            }
+        }
+        _storage.SaveStale(stale);
+        _storage.SaveProfiles(allProfiles);
+        ProfilesUpdated?.Invoke();
+
+        var testedPingUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var testedRealUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var testedRealProfiles = new List<VpnProfile>();
+
+        var netTask = _history.CaptureNetworkSnapshotAsync(cts.Token);
+        int workingCount = 0;
+        int realDone = 0;
+        int candidateTotal = targets.Count;
+
+        try
+        {
+            // Stage 1: Optional parallel Ping ranking
+            if (runPingPhase)
+            {
+                int pDone = 0;
+                int pOk = 0;
+                ProgressChanged?.Invoke(new RealTestProgress
+                {
+                    Mode = "real_ping",
+                    Running = true,
+                    Done = 0,
+                    Total = targets.Count,
+                    Working = 0,
+                    TargetWorking = targetWorking
+                });
+
+                using var sem = new SemaphoreSlim(PingTestService.ParallelThreads);
+                var pingTasks = targets.Select(async p =>
+                {
+                    await sem.WaitAsync(cts.Token);
+                    try
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        AddTestingUuid(p.Uuid);
+                        var r = await PingTestService.TestOneAsync(p, cts.Token);
+                        if (!cts.IsCancellationRequested)
+                        {
+                            p.LastPingMs = r.Status == PingStatus.Ok ? r.Ms : -1;
+                            p.LastPingTime = r.TimestampMs;
+                            p.LastPingResult = r.DisplayText;
+                            lock (_lock)
+                            {
+                                testedPingUuids.Add(p.Uuid);
+                                stale.PingUuids.Remove(p.Uuid);
+                                pDone++;
+                                if (r.Status == PingStatus.Ok) pOk++;
+                            }
+                            ProgressChanged?.Invoke(new RealTestProgress
+                            {
+                                Mode = "real_ping",
+                                Running = true,
+                                Done = pDone,
+                                Total = targets.Count,
+                                Working = pOk,
+                                CurrentName = p.Name
+                            });
+                            ProfilesUpdated?.Invoke();
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    finally
+                    {
+                        RemoveTestingUuid(p.Uuid);
+                        sem.Release();
+                    }
+                }).ToList();
+                await Task.WhenAll(pingTasks);
+            }
+
+            if (cts.IsCancellationRequested) return;
+
+            var candidates = targets
+                .Where(p => p.LastPingMs > 0 || testUnpinged)
+                .OrderBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
+                .ToList();
+            candidateTotal = candidates.Count;
+
+            using var testHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 5, 15)) };
+            testHttp.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN");
+
+            for (int i = 0; i < candidates.Count && !cts.IsCancellationRequested; i++)
+            {
+                if (workingCount >= targetWorking) break;
+                var p = candidates[i];
+                AddTestingUuid(p.Uuid);
+
+                var sw = Stopwatch.StartNew();
+                bool ok = false;
+                try
+                {
+                    await _vpn.ConnectAsync(p, isRealTestSession: true);
+
+                    using var itemCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                    itemCts.CancelAfter(TimeSpan.FromSeconds(waitSeconds));
+
+                    int secLeft = waitSeconds;
+                    while (!itemCts.IsCancellationRequested && _vpn.State != VpnConnectState.Connected)
+                    {
+                        if (_vpn.State == VpnConnectState.Disconnected && sw.ElapsedMilliseconds > 600)
+                            break;
+                        ProgressChanged?.Invoke(new RealTestProgress
+                        {
+                            Mode = "real",
+                            Running = true,
+                            Done = realDone,
+                            Total = candidateTotal,
+                            Working = workingCount,
+                            TargetWorking = targetWorking,
+                            EtaSeconds = Math.Max(0, secLeft),
+                            CurrentName = p.Name
+                        });
+                        await Task.Delay(500, itemCts.Token);
+                        secLeft = Math.Max(0, waitSeconds - (int)(sw.ElapsedMilliseconds / 1000));
+                    }
+
+                    if (_vpn.State == VpnConnectState.Connected && !itemCts.IsCancellationRequested)
+                    {
+                        var fetchSw = Stopwatch.StartNew();
+                        using var resp = await testHttp.GetAsync(testUrl, itemCts.Token);
+                        fetchSw.Stop();
+                        ok = ((int)resp.StatusCode is >= 200 and < 400) || resp.IsSuccessStatusCode;
+                        if (ok)
+                        {
+                            long ms = Math.Max(1, sw.ElapsedMilliseconds);
+                            p.LastRealMs = ms;
+                            p.LastRealTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            p.LastRealResult = $"{ms} ms";
+                            workingCount++;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch
+                {
+                    ok = false;
+                }
+                finally
+                {
+                    await _vpn.DisconnectAsync(userInitiated: false, waitExit: true);
+                    RemoveTestingUuid(p.Uuid);
+                }
+
+                if (cts.IsCancellationRequested) break;
+
+                if (!ok)
+                {
+                    p.LastRealMs = -1;
+                    p.LastRealTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    p.LastRealResult = "Blocked";
+                }
+
+                testedRealUuids.Add(p.Uuid);
+                testedRealProfiles.Add(p);
+                stale.RealUuids.Remove(p.Uuid);
+                realDone++;
+
+                _storage.SaveProfiles(allProfiles);
+                ProfilesUpdated?.Invoke();
+                ProgressChanged?.Invoke(new RealTestProgress
+                {
+                    Mode = "real",
+                    Running = true,
+                    Done = realDone,
+                    Total = candidateTotal,
+                    Working = workingCount,
+                    TargetWorking = targetWorking,
+                    CurrentName = p.Name
+                });
+            }
+        }
+        finally
+        {
+            ClearTestingUuids();
+            await _vpn.DisconnectAsync(userInitiated: false, waitExit: true);
+            bool cancelled = cts.IsCancellationRequested;
+
+            if (testedRealProfiles.Count > 0)
+            {
+                NetworkSnapshotInfo? snap = null;
+                try { snap = await netTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+                string host = Uri.TryCreate(testUrl, UriKind.Absolute, out var u) ? u.Host : testUrl;
+                _history.RecordTestRun(true, host, snap, testedRealProfiles, testedRealProfiles.Count, workingCount);
+            }
+
+            ProfileLogicService.RestoreUntestedReal(
+                targets, testedRealUuids, testedPingUuids, runPingPhase, snapshots, stale);
+            _storage.SaveStale(stale);
+            _storage.SaveProfiles(allProfiles);
+            _isRunning = false;
+            _activeCts = null;
+
+            ProfilesUpdated?.Invoke();
+            ProgressChanged?.Invoke(new RealTestProgress
+            {
+                Mode = cancelled ? "cancelled" : "done",
+                Running = false,
+                Done = realDone,
+                Total = candidateTotal,
+                Working = workingCount,
+                TargetWorking = targetWorking,
+                Detail = cancelled ? "Real test cancelled" : $"Real test done · {workingCount} of {realDone} working"
+            });
+        }
+    }
+
+    private static bool ShouldRunPingPhase(IReadOnlyList<VpnProfile> profiles, bool testUnpinged)
+    {
+        if (!testUnpinged) return true;
+        long fiveMinAgo = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 5 * 60 * 1000L;
+        return profiles.Any(p => p.LastPingMs <= 0 && p.LastPingTime < fiveMinAgo);
+    }
+
+    private void AddTestingUuid(string uuid)
+    {
+        lock (_lock) _testingUuids.Add(uuid);
+        TestingUuidsChanged?.Invoke(GetTestingUuidsSnapshot());
+    }
+
+    private void RemoveTestingUuid(string uuid)
+    {
+        lock (_lock) _testingUuids.Remove(uuid);
+        TestingUuidsChanged?.Invoke(GetTestingUuidsSnapshot());
+    }
+
+    private void ClearTestingUuids()
+    {
+        lock (_lock) _testingUuids.Clear();
+        TestingUuidsChanged?.Invoke(new HashSet<string>());
+    }
+}

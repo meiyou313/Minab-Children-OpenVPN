@@ -1,0 +1,1682 @@
+// Minab OpenVPN Windows Edition — Complete UI Controller (matching Android 1:1)
+(function () {
+  const B = window.MinabBridge;
+  const D = window.MinabDialogs;
+  const T = (k, f, ...a) => window.MinabI18n.t(k, f, ...a);
+  const E = D.esc;
+
+  const PRESET_URLS = [
+    ["https://api.telegram.org/", "api.telegram.org (Telegram API)"],
+    ["https://web.telegram.org/", "web.telegram.org (Telegram Web)"],
+    ["https://www.google.com/generate_204", "google.com (Google 204)"],
+    ["https://www.youtube.com/generate_204", "youtube.com (YouTube)"],
+    ["https://www.instagram.com/", "instagram.com (Instagram)"],
+    ["https://x.com/", "x.com (X / Twitter)"],
+    ["https://api.github.com/", "api.github.com (GitHub API)"],
+    ["https://www.cloudflare.com/cdn-cgi/trace", "cloudflare.com (Trace)"],
+    ["https://cp.cloudflare.com/generate_204", "cp.cloudflare.com (Cloudflare 204)"],
+    ["https://1.1.1.1/", "1.1.1.1 (Cloudflare DNS)"],
+  ];
+
+  const LANG_OPTIONS = [
+    { value: "system", label: "System default", flag: "globe" },
+    { value: "fa", label: "فارسی (Persian)", flag: "ir" },
+    { value: "en", label: "English", flag: "us" },
+    { value: "ar", label: "العربية (Arabic)", flag: "sa" },
+    { value: "tr", label: "Türkçe (Turkish)", flag: "tr" },
+    { value: "ru", label: "Русский (Russian)", flag: "ru" },
+    { value: "de", label: "Deutsch (German)", flag: "de" },
+    { value: "fr", label: "Français (French)", flag: "fr" },
+    { value: "zh", label: "中文 (Chinese)", flag: "cn" },
+  ];
+
+  let appState = null;
+  let activeTab = "home";
+  let homeCat = "__all__";
+  let configsCat = "__all__";
+  let homeSearch = "";
+  let configsSearch = "";
+  let selectedUuids = new Set();
+  let homeOrb = null;
+  let showHomeTune = false;
+  let showConfigsTune = false;
+  let advancedOpen = false;
+  let testPanel = { mode: "none", running: false, dismissed: false };
+  let updateResult = null;
+  let updateChecking = false;
+  let graphPeriod = "daily";
+  let graphLogScale = false;
+  let graphSelectedIdx = -1;
+  let graphCache = null;
+  let redetectProgress = null;
+  let durationTimer = null;
+  let bootError = null;
+  let activeDiagOverlayTab = null;
+
+  window.addEventListener("error", (ev) => {
+    bootError = ev.message || "JS Error";
+  });
+
+  // --- Theme & Locale ---
+  function applyTheme(themeMode) {
+    let dark = false;
+    if (themeMode === 2) dark = true;
+    else if (themeMode === 0) dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  }
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (appState && appState.settings?.themeMode === 0) applyTheme(0);
+    });
+  }
+
+  function formatDuration(sinceMs) {
+    if (!sinceMs || sinceMs <= 0) return "00:00:00";
+    const s = Math.max(0, Math.floor((Date.now() - sinceMs) / 1000));
+    const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function shortHost(url) {
+    try { return new URL(url).host; } catch { return url; }
+  }
+
+  // --- Shared Filtering & Fresh-First Sorting (100% Parity with ProfileLogicService) ---
+  function filterAndSort(catKey, search, isFavoritesFirst) {
+    if (!appState) return [];
+    const list = appState.profiles || [];
+    const q = (search || "").trim().toLowerCase();
+
+    const filtered = list.filter((p) => {
+      if (catKey === "__favorites__" && !p.isFavorite) return false;
+      else if (catKey === "__active__" && !p.isHealthy) return false;
+      else if (catKey === "__inactive__" && !p.isFailed) return false;
+      else if (!catKey.startsWith("__") && !(p.groups || []).some((g) => g.toLowerCase() === catKey.toLowerCase())) return false;
+
+      if (q) {
+        const hay = `${p.name} ${p.host} ${(p.groups || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sortMode = appState.settings?.sortMode ?? 2;
+    const realTier = (p) => {
+      if (p.lastRealMs > 0 && !p.isStaleReal) return 0;
+      if (p.lastRealMs > 0) return 1;
+      if (p.lastPingMs > 0 && !p.isStalePing) return 2;
+      if (p.lastPingMs > 0) return 3;
+      return 4;
+    };
+    const pingTier = (p) => {
+      if (p.lastPingMs > 0 && !p.isStalePing) return 0;
+      if (p.lastPingMs > 0) return 1;
+      return 2;
+    };
+
+    return filtered.slice().sort((a, b) => {
+      if (isFavoritesFirst && a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      if (sortMode === 1) {
+        const d = pingTier(a) - pingTier(b);
+        if (d !== 0) return d;
+        const am = a.lastPingMs > 0 ? a.lastPingMs : 1e12;
+        const bm = b.lastPingMs > 0 ? b.lastPingMs : 1e12;
+        if (am !== bm) return am - bm;
+        return a.name.localeCompare(b.name);
+      }
+      if (sortMode === 3) {
+        if (b.lastUsed !== a.lastUsed) return b.lastUsed - a.lastUsed;
+        return a.name.localeCompare(b.name);
+      }
+      if (sortMode === 4) {
+        const dc = (a.category || "").localeCompare(b.category || "");
+        if (dc !== 0) return dc;
+      }
+      if (sortMode === 0) return a.name.localeCompare(b.name);
+
+      const rt = realTier(a) - realTier(b);
+      if (rt !== 0) return rt;
+      const ar = a.lastRealMs > 0 ? a.lastRealMs : 1e12;
+      const br = b.lastRealMs > 0 ? b.lastRealMs : 1e12;
+      if (ar !== br) return ar - br;
+      const ap = a.lastPingMs > 0 ? a.lastPingMs : 1e12;
+      const bp = b.lastPingMs > 0 ? b.lastPingMs : 1e12;
+      if (ap !== bp) return ap - bp;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  function buildScopeChipsHtml(currentKey, targetPrefix) {
+    const list = appState?.profiles || [];
+    const cats = appState?.categories || [];
+    const favCnt = list.filter((p) => p.isFavorite).length;
+    const actCnt = list.filter((p) => p.isHealthy).length;
+    const inactCnt = list.filter((p) => p.isFailed).length;
+
+    const chips = [
+      { key: "__favorites__", label: `★ ${T("minab_favorites_tab", "Favorites")} (${favCnt})` },
+      { key: "__all__", label: `${T("minab_all_tab", "All")} (${list.length})` },
+      { key: "__active__", label: `${T("minab_active_tab", "Active")} (${actCnt})` },
+      { key: "__inactive__", label: `${T("minab_inactive_tab", "Inactive")} (${inactCnt})` },
+      ...cats.map((c) => ({ key: c.name, label: `${c.name} (${c.count})`, flag: c.flag })),
+    ];
+
+    return `
+      <div class="chips-scroll">
+        ${chips
+          .map(
+            (c) => `
+          <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
+            ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
+            <span>${E(c.label)}</span>
+          </button>`
+          )
+          .join("")}
+        <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
+      </div>
+    `;
+  }
+
+  function buildTunePanelHtml(prefix) {
+    const s = appState?.settings || {};
+    const urlHost = shortHost(s.realTestUrl || "https://api.telegram.org/");
+    return `
+      <div class="card real-settings-panel">
+        <div class="panel-head">
+          <span class="panel-title">${E(T("minab_real_settings_title", "Real test settings"))}</span>
+          <button class="pill-reset" id="${prefix}-tune-reset">${E(T("minab_real_settings_reset", "Reset to recommended"))}</button>
+        </div>
+        <div class="stepper-row">
+          <div class="stepper-info">
+            <div class="stepper-title">${E(T("minab_real_settings_wait", "Wait per server"))}</div>
+            <div class="stepper-hint">${E(T("minab_real_settings_wait_hint", "Recommended: 20s"))}</div>
+          </div>
+          <div class="stepper-ctrl">
+            <button class="stepper-btn" id="${prefix}-wait-minus">−</button>
+            <span class="stepper-val">${s.realTestWaitSeconds ?? 20}s</span>
+            <button class="stepper-btn" id="${prefix}-wait-plus">+</button>
+          </div>
+        </div>
+        <div class="stepper-row">
+          <div class="stepper-info">
+            <div class="stepper-title">${E(T("minab_real_settings_max", "Healthy servers to find"))}</div>
+            <div class="stepper-hint">${E(T("minab_real_settings_max_hint", "Recommended: 10"))}</div>
+          </div>
+          <div class="stepper-ctrl">
+            <button class="stepper-btn" id="${prefix}-max-minus">−</button>
+            <span class="stepper-val">${s.realTestMaxServers ?? 10}</span>
+            <button class="stepper-btn" id="${prefix}-max-plus">+</button>
+          </div>
+        </div>
+        <div class="stepper-row">
+          <div class="stepper-info">
+            <div class="stepper-title">${E(T("minab_real_settings_url", "Target test URL"))}</div>
+            <div class="stepper-hint">${E(T("minab_real_settings_url_hint", "Checked over VPN to verify real connectivity"))}</div>
+          </div>
+          <button class="url-chip-btn" id="${prefix}-url-btn">${E(urlHost)}</button>
+        </div>
+        <div class="stepper-row" id="${prefix}-unpinged-row" style="cursor:pointer;">
+          <div class="stepper-info">
+            <div class="stepper-title">${E(T("minab_real_settings_unpinged", "Also test unpinged servers"))}</div>
+            <div class="stepper-hint">${E(T("minab_real_settings_unpinged_hint", "Recommended: off"))}</div>
+          </div>
+          <span class="switch ${s.realTestUnpinged ? "on" : ""}"></span>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTestPanelHtml() {
+    const tp = testPanel;
+    if (!tp || tp.mode === "none" || tp.dismissed) return "";
+    const isReal = tp.mode === "real" || tp.mode === "real_ping" || (tp.mode === "done" && (tp.detail || "").includes("Real"));
+    if (!tp.running) {
+      return `
+        <div class="test-panel ${isReal ? "mode-real" : ""}">
+          <div class="test-compact-bar">
+            <span style="color:${isReal ? "var(--connected)" : "var(--indigo)"};">✓</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${E(tp.detail || "Done")}</span>
+            <button class="row-icon-btn" id="tp-dismiss">✕</button>
+          </div>
+        </div>`;
+    }
+    const pct = tp.total > 0 ? Math.min(100, Math.round((tp.done / tp.total) * 100)) : 0;
+    const rem = Math.max(0, (tp.total || 0) - (tp.done || 0));
+    const title = tp.mode === "ping"
+      ? T("minab_test_panel_ping_title", "Ping test in progress")
+      : tp.mode === "real_ping"
+      ? T("minab_test_panel_real_ping_title", "Real test · Ping phase")
+      : T("minab_test_panel_real_title", "Real test in progress");
+    const foundVal = tp.mode === "real" ? `${tp.working}/${tp.targetWorking || "?"}` : String(tp.working || 0);
+    const foundLbl = tp.mode === "real" ? T("minab_test_stat_working", "Working") : T("minab_test_stat_responded", "Responded");
+    const detailText = tp.mode === "real" && tp.currentName
+      ? (tp.etaSeconds > 0
+          ? T("minab_test_real_detail_eta", "Testing: %1$s · ~%2$ds left", tp.currentName, tp.etaSeconds)
+          : T("minab_test_real_detail_current", "Testing: %1$s", tp.currentName))
+      : tp.currentName
+      ? T("minab_test_ping_detail_latest", "Latest: %1$s (%2$d of %3$d)", tp.currentName, tp.done, tp.total)
+      : tp.detail || "";
+
+    return `
+      <div class="test-panel ${isReal ? "mode-real" : ""}">
+        <div class="test-panel-head">
+          <div class="test-spinner-title">
+            <span class="spinner ${isReal ? "" : "indigo"}"></span>
+            <span>${E(title)}</span>
+          </div>
+          <span class="pct-pill">${pct}%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <div class="test-stats-grid">
+          <div class="test-stat-box"><div class="test-stat-num">${tp.done || 0}</div><div class="test-stat-lbl">${E(T("minab_test_stat_tested", "Tested"))}</div></div>
+          <div class="test-stat-box"><div class="test-stat-num">${rem}</div><div class="test-stat-lbl">${E(T("minab_test_stat_remaining", "Remaining"))}</div></div>
+          <div class="test-stat-box"><div class="test-stat-num" style="color:var(--connected);">${foundVal}</div><div class="test-stat-lbl">${E(foundLbl)}</div></div>
+        </div>
+        <div class="test-foot">
+          <span class="test-detail">${E(detailText)}</span>
+          <button class="btn-cancel-test" id="tp-cancel">${E(T("minab_test_cancel_btn", "Cancel test"))}</button>
+        </div>
+      </div>`;
+  }
+
+  function buildServerRowsHtml(rows, isConfigsTab) {
+    if (rows.length === 0) {
+      const hasAny = (appState?.profiles || []).length > 0;
+      return `
+        <div class="card empty-card">
+          <div style="font-size:15px;font-weight:700;margin-bottom:4px;">${E(hasAny ? T("minab_empty_filter_title", "No matching servers") : T("minab_empty_title", "No configs yet"))}</div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:12px;">${E(hasAny ? T("minab_empty_filter_subtitle", "Try another group or clear filter") : T("minab_empty_subtitle", "Import .ovpn or .zip configs to begin"))}</div>
+          ${!hasAny ? `<button class="btn btn-primary" id="empty-add-btn">${E(T("minab_empty_add_btn", "Add configs"))}</button>` : ""}
+        </div>`;
+    }
+
+    const conn = appState.connection || {};
+    const testingSet = new Set(appState.testingUuids || []);
+
+    return `<div class="server-list">` + rows.map((p, idx) => {
+      const isTesting = testingSet.has(p.uuid);
+      const isActive = conn.activeUuid && conn.activeUuid.toLowerCase() === p.uuid.toLowerCase();
+      let haloClass = "";
+      let showSpinner = false;
+      if (isTesting) {
+        haloClass = "halo-testing";
+        showSpinner = true;
+      } else if (isActive) {
+        if (conn.state === "connected") haloClass = "halo-connected";
+        else if (conn.state === "connecting") { haloClass = "halo-connecting"; showSpinner = true; }
+        else if (conn.state === "disconnecting") { haloClass = "halo-disconnecting"; showSpinner = true; }
+      }
+
+      const posClass = `${idx === 0 ? "first" : ""} ${idx === rows.length - 1 ? "last" : ""}`;
+      const hasPing = !!p.lastPingResult;
+      const hasReal = !!p.lastRealResult;
+      const showBadges = hasPing || hasReal;
+
+      const pingClass = p.isStalePing ? "stale" : p.lastPingMs > 0 ? (p.lastPingMs <= 400 ? "fast" : "slow") : "fail";
+      const realClass = p.isStaleReal
+        ? "stale"
+        : p.lastRealMs > 0
+        ? p.lastRealMs < 2000 ? "fast" : p.lastRealMs < 4500 ? "slow" : "indigo"
+        : "fail";
+
+      const pingText = p.lastPingResult || "";
+      const realText = p.lastRealResult === "Blocked" ? T("minab_real_blocked", "Blocked") : (p.lastRealResult || "");
+
+      return `
+        <div class="server-row ${posClass} ${haloClass}" data-row-uuid="${E(p.uuid)}">
+          ${isConfigsTab ? `<input type="checkbox" class="row-cb" data-sel-uuid="${E(p.uuid)}" ${selectedUuids.has(p.uuid) ? "checked" : ""} />` : ""}
+          <span class="row-idx">${idx + 1}</span>
+          <img class="row-flag" src="assets/flags/${E(p.flag || "globe")}.svg" onerror="this.src='assets/flags/globe.svg'" />
+          ${showSpinner ? `<span class="spinner"></span>` : ""}
+          <div class="row-main">
+            <div class="row-name">${E(p.name)}</div>
+            <div class="row-sub-line">
+              <span class="row-groups">[${E((p.groups || []).join(" · "))}]</span>
+              ${showBadges ? `
+                <span class="row-badges">
+                  <span class="badge ${pingClass} ${hasPing ? "" : "invisible"}">${hasPing ? `📶 ${E(pingText)}` : "—"}</span>
+                  <span class="badge ${realClass} ${hasReal ? "" : "invisible"}">${hasReal ? `${p.lastRealMs > 0 ? "✓" : "✕"} ${E(realText)}` : "—"}</span>
+                </span>` : ""}
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="row-icon-btn ${p.isFavorite ? "star-active" : ""}" data-star-uuid="${E(p.uuid)}" title="Favorite">${p.isFavorite ? "★" : "☆"}</button>
+            <button class="row-icon-btn" data-edit-uuid="${E(p.uuid)}" title="${E(T("configure_the_vpn", "Edit"))}">✏️</button>
+          </div>
+        </div>`;
+    }).join("") + `</div>`;
+  }
+
+  function bindTuneHandlers(prefix) {
+    if (!document.getElementById(`${prefix}-tune-reset`)) return;
+    const s = appState.settings;
+    const savePatch = async (patch) => {
+      appState.settings = await B.call("updateSettings", patch);
+      renderActiveTab();
+    };
+    document.getElementById(`${prefix}-tune-reset`).onclick = () =>
+      savePatch({ realTestWaitSeconds: 20, realTestMaxServers: 10, realTestUnpinged: false, realTestUrl: "https://api.telegram.org/" });
+    document.getElementById(`${prefix}-wait-minus`).onclick = () => savePatch({ realTestWaitSeconds: Math.max(5, s.realTestWaitSeconds - 1) });
+    document.getElementById(`${prefix}-wait-plus`).onclick = () => savePatch({ realTestWaitSeconds: Math.min(45, s.realTestWaitSeconds + 1) });
+    document.getElementById(`${prefix}-max-minus`).onclick = () => savePatch({ realTestMaxServers: Math.max(3, s.realTestMaxServers - 1) });
+    document.getElementById(`${prefix}-max-plus`).onclick = () => savePatch({ realTestMaxServers: Math.min(30, s.realTestMaxServers + 1) });
+    document.getElementById(`${prefix}-unpinged-row`).onclick = () => savePatch({ realTestUnpinged: !s.realTestUnpinged });
+    document.getElementById(`${prefix}-url-btn`).onclick = () => {
+      const opts = [
+        ...PRESET_URLS.map(([u, l]) => ({ value: u, label: l })),
+        { value: "__custom__", label: T("minab_real_url_custom", "Custom URL…") },
+      ];
+      D.picker({
+        title: T("minab_real_settings_url_dialog_title", "Choose Real Test target"),
+        options: opts,
+        selectedValue: s.realTestUrl,
+        onSelect: (opt) => {
+          if (opt.value === "__custom__") {
+            D.prompt({
+              title: T("minab_real_url_custom", "Custom URL…"),
+              initialValue: s.realTestUrl,
+              onSubmit: (v) => v && savePatch({ realTestUrl: v.includes("://") ? v : "https://" + v }),
+            });
+          } else {
+            savePatch({ realTestUrl: opt.value });
+          }
+        },
+      });
+    };
+  }
+
+  function bindTestPanelHandlers() {
+    const dismiss = document.getElementById("tp-dismiss");
+    if (dismiss) dismiss.onclick = () => { testPanel.dismissed = true; renderActiveTab(); };
+    const cancel = document.getElementById("tp-cancel");
+    if (cancel) cancel.onclick = () => B.call("cancelTest");
+  }
+
+  function sortLabelShort(mode) {
+    if (mode === 1) return T("minab_sort_short_ping", "Ping");
+    if (mode === 4) return T("minab_sort_short_country", "Group");
+    if (mode === 0) return T("minab_sort_short_name", "A–Z");
+    if (mode === 3) return T("minab_sort_short_lru", "Recent");
+    return T("minab_sort_short_real", "Real");
+  }
+
+  // --- HOME TAB ---
+  function renderHome() {
+    const el = document.getElementById("tab-home");
+    if (!appState) return;
+    const conn = appState.connection || {};
+    const rows = filterAndSort(homeCat, homeSearch, true);
+    const activeName = conn.activeName || (appState.profiles.find((p) => p.uuid === appState.settings.defaultVpnUuid)?.name) || "—";
+    const statusText = appState.testRunning
+      ? T("minab_status_testing", "Testing servers…")
+      : conn.state === "connected"
+      ? T("minab_status_connected", "Connected")
+      : conn.state === "connecting"
+      ? T("minab_status_connecting", "Connecting…")
+      : conn.state === "disconnecting"
+      ? T("minab_status_disconnecting", "Disconnecting…")
+      : T("minab_status_disconnected", "Disconnected");
+    const ipStr = conn.ipInfo?.ip ? `${conn.ipInfo.ip}${conn.ipInfo.countryName ? ` (${conn.ipInfo.countryName})` : ""}` : "—";
+    const ipFlag = conn.ipInfo?.countryCode || "";
+    const pingText = conn.state === "connected" && conn.livePingMs ? `${conn.livePingMs} ms` : (conn.state === "connected" ? "Tap to ping" : "—");
+
+    el.innerHTML = `
+      ${!appState.isAdmin ? `<div class="banner banner-admin" id="home-admin-banner">🛡️ <span>${E(T("win_admin_banner", "Admin permission required for OpenVPN tunnel"))}</span></div>` : ""}
+      ${updateResult?.updateAvailable ? `<div class="banner banner-update" id="home-update-banner">✨ ${E(T("minab_update_available", "New update %1$s available", updateResult.latestTag))}</div>` : ""}
+      <div class="memorial-line">${E(T("minab_memorial", "In memory of the 168 innocent children of Minab school"))}</div>
+
+      <div class="connect-wrapper">
+        <div class="card connect-card ${appState.testRunning ? "dimmed" : ""}">
+          <div class="connect-top">
+            <canvas id="home-orb-canvas" width="82" height="82"></canvas>
+            <div class="conn-meta">
+              <div class="conn-kv">
+                <span class="conn-k">${E(T("minab_conn_status", "Status"))}</span>
+                <span class="conn-status-dot ${E(conn.state || "")}"></span>
+                <span class="conn-v" style="font-weight:700;color:${conn.state === "connected" ? "var(--connected)" : conn.state === "connecting" ? "var(--busy)" : conn.state === "disconnecting" ? "var(--disconnecting)" : "var(--text-secondary)"};">${E(statusText)}</span>
+              </div>
+              <div class="conn-kv"><span class="conn-k">${E(T("minab_conn_name", "Server"))}</span><span class="conn-v">${E(activeName)}</span></div>
+              <div class="conn-kv">
+                <span class="conn-k">${E(T("minab_conn_ip", "IP"))}</span>
+                ${ipFlag ? `<img class="chip-flag" src="assets/flags/${E(ipFlag)}.svg" onerror="this.style.display='none'" />` : ""}
+                <span class="conn-v">${E(ipStr)}</span>
+              </div>
+              <div class="conn-kv">
+                <span class="conn-k">${E(T("minab_conn_ping", "Ping"))}</span>
+                <button class="conn-ping-btn" id="home-ping-live">${E(pingText)}</button>
+              </div>
+            </div>
+          </div>
+          ${conn.state === "connected" ? `
+            <div class="live-stats-bar">
+              <div><div class="live-stat-label">${E(T("minab_session_down", "Down"))}</div><div class="live-stat-val" id="hl-down" style="color:var(--connected);">↓ ${MinabCharts.formatSpeedBps(conn.downBps)}</div></div>
+              <div><div class="live-stat-label">${E(T("minab_session_up", "Up"))}</div><div class="live-stat-val" id="hl-up" style="color:var(--indigo);">↑ ${MinabCharts.formatSpeedBps(conn.upBps)}</div></div>
+              <div><div class="live-stat-label">${E(T("minab_session_duration", "Duration"))}</div><div class="live-stat-val" id="hl-dur">${formatDuration(conn.connectedSinceMs)}</div></div>
+              <div><div class="live-stat-label">${E(T("minab_session_total", "Used"))}</div><div class="live-stat-val" id="hl-tot">${MinabCharts.formatBytes((conn.downBytes || 0) + (conn.upBytes || 0))}</div></div>
+            </div>` : ""}
+        </div>
+        ${appState.testRunning ? `<div class="connect-blocker"><span class="connect-blocker-pill">${E(T("minab_connect_locked_testing", "Test in progress…"))}</span></div>` : ""}
+      </div>
+
+      <div class="action-row">
+        <button class="btn btn-primary" id="home-import-btn">+ ${E(T("minab_import_short", "Import"))}</button>
+        <button class="btn btn-outline" id="home-ping-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_test_ping", "Ping test"))}</button>
+        <button class="btn btn-outline" id="home-real-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_real_test", "Real test"))}</button>
+        <button class="btn-icon" id="home-tune-btn" title="Real test settings">⚙️</button>
+        <button class="btn-icon" id="home-history-btn" title="${E(T("minab_history_title", "Test History"))}">🕒</button>
+      </div>
+
+      ${showHomeTune ? buildTunePanelHtml("home") : ""}
+      ${buildTestPanelHtml()}
+
+      <button class="btn btn-outline" id="home-best-btn" style="width:100%;margin-bottom:8px;">⚡ ${E(T("minab_best_server", "Connect to best server"))}</button>
+
+      ${buildScopeChipsHtml(homeCat, "home")}
+
+      <div class="search-row">
+        <div class="search-wrap">
+          <input class="input-box" id="home-search" value="${E(homeSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
+          ${homeSearch ? `<button class="search-clear" id="home-search-clear">✕</button>` : ""}
+        </div>
+        <button class="btn btn-outline" id="home-sort-btn">⇅ ${E(sortLabelShort(appState.settings.sortMode))}</button>
+        <button class="btn-icon btn-icon-box" id="home-tools-btn" title="${E(T("minab_tools_menu_title", "Server tools"))}">🛠</button>
+      </div>
+
+      ${buildServerRowsHtml(rows, false)}
+    `;
+
+    const canvas = document.getElementById("home-orb-canvas");
+    homeOrb = new window.MinabOrb(canvas);
+    homeOrb.setState(appState.testRunning ? "disabled" : conn.state || "disconnected");
+    canvas.onclick = () => {
+      if (appState.testRunning) { MinabToast(T("minab_connect_locked_toast", "Test is running")); return; }
+      B.call("connect", { uuid: conn.activeUuid || "" });
+    };
+
+    const adm = document.getElementById("home-admin-banner");
+    if (adm) adm.onclick = () => B.call("restartAsAdmin", {});
+    const upd = document.getElementById("home-update-banner");
+    if (upd) upd.onclick = () => switchTab("about");
+    document.getElementById("home-ping-live").onclick = () => B.call("pingLive");
+    document.getElementById("home-import-btn").onclick = openBulkImportOverlay;
+    document.getElementById("home-ping-btn").onclick = () => startTest("ping", rows);
+    document.getElementById("home-real-btn").onclick = () => startTest("real", rows);
+    document.getElementById("home-tune-btn").onclick = () => { showHomeTune = !showHomeTune; renderHome(); };
+    document.getElementById("home-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState);
+    document.getElementById("home-best-btn").onclick = () => B.call("connectBest", { uuids: rows.map((r) => r.uuid) });
+    document.getElementById("home-sort-btn").onclick = () => D.showSort(appState.settings.sortMode, (m) => B.call("updateSettings", { sortMode: m }).then(reloadState));
+    document.getElementById("home-tools-btn").onclick = () => openSmartToolsFor(rows, homeCat);
+
+    const sInp = document.getElementById("home-search");
+    sInp.oninput = (e) => { homeSearch = e.target.value; renderHomePreserveSearchFocus("home-search", sInp.selectionStart); };
+    const sClr = document.getElementById("home-search-clear");
+    if (sClr) sClr.onclick = () => { homeSearch = ""; renderHome(); };
+
+    el.querySelectorAll("[data-home-cat]").forEach((b) => {
+      b.onclick = () => { homeCat = b.getAttribute("data-home-cat"); renderHome(); };
+    });
+    document.getElementById("home-manage-cats").onclick = () => D.showManageCategories(appState, () => reloadState().then(() => D.showManageCategories(appState, reloadState)));
+    const empBtn = document.getElementById("empty-add-btn");
+    if (empBtn) empBtn.onclick = openBulkImportOverlay;
+
+    bindTuneHandlers("home");
+    bindTestPanelHandlers();
+    bindServerRowHandlers(el, false, rows, homeCat);
+  }
+
+  function renderHomePreserveSearchFocus(id, caret) {
+    renderActiveTab();
+    const inp = document.getElementById(id);
+    if (inp) { inp.focus(); try { inp.setSelectionRange(caret, caret); } catch {} }
+  }
+
+  // --- CONFIGS TAB ---
+  function renderConfigs() {
+    const el = document.getElementById("tab-configs");
+    if (!appState) return;
+    const rows = filterAndSort(configsCat, configsSearch, false);
+    const selCount = selectedUuids.size;
+    const allDisplayedSelected = rows.length > 0 && rows.every((r) => selectedUuids.has(r.uuid));
+    const loginText = selCount > 0 ? T("minab_credentials_for_selected", "Set for (%1$d)", selCount) : T("minab_configs_login_short", "Set User/Pass");
+    const backupText = selCount > 0 ? `${T("minab_configs_backup_short", "Back up")} (${selCount})` : T("minab_configs_backup_short", "Back up");
+    const shareText = selCount > 0 ? `${T("minab_configs_share_short", "Share")} (${selCount})` : T("minab_configs_share_short", "Share");
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="action-row" style="margin-bottom:6px;">
+          <button class="btn btn-outline btn-sm" id="cfg-ping-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_test_ping", "Ping test"))}</button>
+          <button class="btn btn-primary btn-sm" id="cfg-real-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_real_test", "Real test"))}</button>
+          <button class="btn-icon" id="cfg-tune-btn">⚙️</button>
+          <button class="btn-icon" id="cfg-history-btn">🕒</button>
+        </div>
+        <div class="action-row" style="margin-bottom:0;">
+          <button class="btn btn-outline btn-sm" id="cfg-login-btn">🔑 ${E(loginText)}</button>
+          <button class="btn btn-outline btn-sm" id="cfg-backup-btn">💾 ${E(backupText)}</button>
+          <button class="btn btn-outline btn-sm" id="cfg-share-btn">📤 ${E(shareText)}</button>
+        </div>
+      </div>
+
+      ${showConfigsTune ? buildTunePanelHtml("cfg") : ""}
+      ${buildTestPanelHtml()}
+
+      ${selCount > 0 ? `
+        <div class="selection-bar">
+          <div class="selection-top">
+            <span>${E(T("minab_configs_selected_count", "%1$d selected", selCount))}</span>
+            <button class="row-icon-btn" id="cfg-clear-sel">✕</button>
+          </div>
+          <div class="selection-btns">
+            <button class="btn btn-danger-outline btn-sm" id="cfg-del-sel">${E(T("minab_delete_short", "Delete"))}</button>
+            <button class="btn btn-outline btn-sm" id="cfg-add-grp">${E(T("minab_add_to_group_short", "Add to group"))}</button>
+            <button class="btn btn-outline btn-sm" id="cfg-move-grp">${E(T("minab_move_selected", "Move"))}</button>
+          </div>
+        </div>` : ""}
+
+      ${buildScopeChipsHtml(configsCat, "cfg")}
+
+      <div class="search-row">
+        <div class="search-wrap">
+          <input class="input-box" id="cfg-search" value="${E(configsSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
+          ${configsSearch ? `<button class="search-clear" id="cfg-search-clear">✕</button>` : ""}
+        </div>
+        <button class="btn btn-outline" id="cfg-select-all">${E(allDisplayedSelected ? T("minab_deselect_all", "Deselect") : T("minab_select_all", "Select all"))}</button>
+        <button class="btn btn-outline" id="cfg-sort-btn">⇅ ${E(sortLabelShort(appState.settings.sortMode))}</button>
+      </div>
+
+      ${buildServerRowsHtml(rows, true)}
+    `;
+
+    document.getElementById("cfg-ping-btn").onclick = () => startTest("ping", targetProfilesForConfigs(rows));
+    document.getElementById("cfg-real-btn").onclick = () => startTest("real", targetProfilesForConfigs(rows));
+    document.getElementById("cfg-tune-btn").onclick = () => { showConfigsTune = !showConfigsTune; renderConfigs(); };
+    document.getElementById("cfg-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState);
+    document.getElementById("cfg-login-btn").onclick = () => {
+      const targets = targetProfilesForConfigs(rows);
+      if (targets.length === 0) return MinabToast(T("minab_no_profiles_in_category", "No configs in this scope"));
+      const isAll = selCount === 0 && configsCat === "__all__";
+      const scopeMsg = selCount > 0
+        ? T("minab_credentials_scope_selected", "Applies only to %1$d selected config(s)", selCount)
+        : configsCat !== "__all__"
+        ? T("minab_credentials_scope_group", "Applies to group: %1$s (%2$d)", scopeLabel(configsCat), targets.length)
+        : T("minab_credentials_scope_all_warn", "Warning: Applies to ALL %1$d configs across every group", targets.length);
+      D.showCredentials({
+        title: T("minab_configs_login_short", "Set User/Pass"),
+        scopeSummary: scopeMsg,
+        isAllWarning: isAll,
+        targetUuids: targets.map((t) => t.uuid),
+        state: appState,
+        onDone: reloadState,
+      });
+    };
+    document.getElementById("cfg-backup-btn").onclick = () => openBackupOrSharePicker(false, rows);
+    document.getElementById("cfg-share-btn").onclick = () => openBackupOrSharePicker(true, rows);
+
+    if (selCount > 0) {
+      document.getElementById("cfg-clear-sel").onclick = () => { selectedUuids.clear(); renderConfigs(); };
+      document.getElementById("cfg-del-sel").onclick = () => confirmDeleteProfiles(Array.from(selectedUuids), configsCat);
+      document.getElementById("cfg-add-grp").onclick = () => pickGroupForSelected(false);
+      document.getElementById("cfg-move-grp").onclick = () => pickGroupForSelected(true);
+    }
+
+    document.getElementById("cfg-select-all").onclick = () => {
+      if (allDisplayedSelected) rows.forEach((r) => selectedUuids.delete(r.uuid));
+      else rows.forEach((r) => selectedUuids.add(r.uuid));
+      renderConfigs();
+    };
+    document.getElementById("cfg-sort-btn").onclick = () => D.showSort(appState.settings.sortMode, (m) => B.call("updateSettings", { sortMode: m }).then(reloadState));
+
+    const cInp = document.getElementById("cfg-search");
+    cInp.oninput = (e) => { configsSearch = e.target.value; renderHomePreserveSearchFocus("cfg-search", cInp.selectionStart); };
+    const cClr = document.getElementById("cfg-search-clear");
+    if (cClr) cClr.onclick = () => { configsSearch = ""; renderConfigs(); };
+
+    el.querySelectorAll("[data-cfg-cat]").forEach((b) => {
+      b.onclick = () => { configsCat = b.getAttribute("data-cfg-cat"); selectedUuids.clear(); renderConfigs(); };
+    });
+    document.getElementById("cfg-manage-cats").onclick = () => D.showManageCategories(appState, () => reloadState().then(() => D.showManageCategories(appState, reloadState)));
+    const empBtn = document.getElementById("empty-add-btn");
+    if (empBtn) empBtn.onclick = openBulkImportOverlay;
+
+    bindTuneHandlers("cfg");
+    bindTestPanelHandlers();
+    bindServerRowHandlers(el, true, rows, configsCat);
+  }
+
+  function targetProfilesForConfigs(rows) {
+    if (selectedUuids.size > 0) return appState.profiles.filter((p) => selectedUuids.has(p.uuid));
+    return rows;
+  }
+
+  function scopeLabel(cat) {
+    if (cat === "__favorites__") return T("minab_favorites_tab", "Favorites");
+    if (cat === "__active__") return T("minab_active_tab", "Active");
+    if (cat === "__inactive__") return T("minab_inactive_tab", "Inactive");
+    if (cat === "__all__") return T("minab_all_tab", "All");
+    return cat;
+  }
+
+  function bindServerRowHandlers(container, isConfigs, rows, currentCat) {
+    container.querySelectorAll("[data-sel-uuid]").forEach((cb) => {
+      cb.onclick = (e) => {
+        e.stopPropagation();
+        const u = cb.getAttribute("data-sel-uuid");
+        if (cb.checked) selectedUuids.add(u); else selectedUuids.delete(u);
+        renderConfigs();
+      };
+    });
+    container.querySelectorAll("[data-star-uuid]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        await B.call("toggleFavorite", { uuid: btn.getAttribute("data-star-uuid") });
+        await reloadState();
+      };
+    });
+    container.querySelectorAll("[data-edit-uuid]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openEditConfigOverlay(btn.getAttribute("data-edit-uuid"));
+      };
+    });
+    container.querySelectorAll("[data-row-uuid]").forEach((row) => {
+      row.onclick = () => {
+        const uuid = row.getAttribute("data-row-uuid");
+        const prof = appState.profiles.find((p) => p.uuid === uuid);
+        if (!prof) return;
+        if (isConfigs) openSingleActionMenu(prof, currentCat);
+        else {
+          if (appState.testRunning) return MinabToast(T("minab_connect_locked_toast", "Test in progress"));
+          B.call("connect", { uuid });
+        }
+      };
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        const uuid = row.getAttribute("data-row-uuid");
+        const prof = appState.profiles.find((p) => p.uuid === uuid);
+        if (prof) openSingleActionMenu(prof, currentCat);
+      };
+    });
+  }
+
+  function openSingleActionMenu(prof, currentCat) {
+    const conn = appState.connection || {};
+    const isActive = conn.activeUuid === prof.uuid && conn.state !== "disconnected";
+    const items = [
+      { id: "connect", label: isActive ? "⏹ Disconnect" : `▶ ${T("minab_connect_server", "Connect")}` },
+      { id: "rename", label: `✏️ ${T("win_rename_config", "Rename config")}` },
+      { id: "edit", label: `⚙️ ${T("win_edit_ovpn", "Edit config")}` },
+      { id: "creds", label: `🔑 ${T("minab_configs_login_btn", "Set User/Pass")}` },
+      { id: "groups", label: `📁 ${T("minab_manage_groups_for_server", "Manage groups")}` },
+      { id: "ping", label: `📶 ${T("minab_test_ping", "Ping test")}` },
+      { id: "real", label: `🧪 ${T("minab_real_test_one", "Real test this server")}` },
+      { id: "redetect", label: `🌐 ${T("minab_redetect_btn", "Re-detect IP")}` },
+      { id: "share", label: `📤 ${T("win_export_ovpn", "Share / Export .ovpn")}` },
+      { id: "delete", label: `🗑 ${T("delete", "Delete")}`, danger: true },
+    ];
+    D.openModal({
+      title: prof.name,
+      bodyHtml: items
+        .map(
+          (it) => `<button class="action-sheet-item" data-act="${it.id}" style="${it.danger ? "color:var(--danger);" : ""}">${E(it.label)}</button>`
+        )
+        .join(""),
+      buttonsHtml: `<button class="btn btn-outline" id="dlg-cancel">${E(T("cancel", "Cancel"))}</button>`,
+      onBind: (r) => {
+        document.getElementById("dlg-cancel").onclick = D.closeModal;
+        r.querySelectorAll("[data-act]").forEach((b) => {
+          b.onclick = async () => {
+            const act = b.getAttribute("data-act");
+            D.closeModal();
+            if (act === "connect") B.call("connect", { uuid: prof.uuid });
+            else if (act === "rename") {
+              D.prompt({
+                title: T("win_rename_config", "Rename config"),
+                initialValue: prof.name,
+                onSubmit: async (name) => {
+                  if (name) { await B.call("renameProfile", { uuid: prof.uuid, name }); reloadState(); }
+                },
+              });
+            } else if (act === "edit") openEditConfigOverlay(prof.uuid);
+            else if (act === "creds") {
+              D.showCredentials({
+                title: T("minab_configs_login_short", "Set User/Pass"),
+                scopeSummary: T("minab_credentials_scope_single", "Config: %1$s", prof.name),
+                isAllWarning: false,
+                targetUuids: [prof.uuid],
+                initialUser: prof.username || "",
+                state: appState,
+                onDone: reloadState,
+              });
+            } else if (act === "groups") D.showManageGroupsForServer(prof, appState, reloadState);
+            else if (act === "ping") B.call("pingSingle", { uuid: prof.uuid }).then((r2) => { MinabToast(r2.result || "Done"); reloadState(); });
+            else if (act === "real") startTest("real", [prof]);
+            else if (act === "redetect") B.call("redetectIp", { uuids: [prof.uuid] });
+            else if (act === "share") B.call("exportSingleOvpn", { uuid: prof.uuid });
+            else if (act === "delete") confirmDeleteProfiles([prof.uuid], currentCat);
+          };
+        });
+      },
+    });
+  }
+
+  function confirmDeleteProfiles(uuids, currentCat) {
+    const inCustomGroup = currentCat && !currentCat.startsWith("__") && currentCat !== "Uncategorized";
+    if (inCustomGroup) {
+      D.openModal({
+        title: T("minab_delete_confirm_title", "Confirm deletion"),
+        bodyHtml: `<div style="line-height:1.5;margin-bottom:8px;">${E(T("minab_delete_selected_group_confirm", "Remove %1$d server(s) from \"%2$s\" only, or delete permanently from all groups?", uuids.length, currentCat))}</div>`,
+        buttonsHtml: `
+          <button class="btn btn-outline" id="del-cancel">${E(T("cancel", "Cancel"))}</button>
+          <button class="btn btn-outline" id="del-grp">${E(T("minab_remove_from_group_short", "Remove from %1$s", currentCat))}</button>
+          <button class="btn btn-danger-outline" id="del-perm">${E(T("minab_delete_permanently", "Delete permanently"))}</button>
+        `,
+        onBind: () => {
+          document.getElementById("del-cancel").onclick = D.closeModal;
+          document.getElementById("del-grp").onclick = async () => {
+            D.closeModal();
+            await B.call("deleteProfiles", { uuids, fromGroup: currentCat });
+            selectedUuids.clear();
+            reloadState();
+          };
+          document.getElementById("del-perm").onclick = async () => {
+            D.closeModal();
+            await B.call("deleteProfiles", { uuids });
+            selectedUuids.clear();
+            reloadState();
+          };
+        },
+      });
+    } else {
+      D.confirm({
+        title: T("minab_delete_confirm_title", "Confirm deletion"),
+        message: `${T("minab_delete_permanently", "Delete permanently")}: ${uuids.length}?`,
+        danger: true,
+        positiveText: T("delete", "Delete"),
+        onConfirm: async () => {
+          await B.call("deleteProfiles", { uuids });
+          selectedUuids.clear();
+          reloadState();
+        },
+      });
+    }
+  }
+
+  function pickGroupForSelected(isMove) {
+    const cats = (appState.categories || []).map((c) => c.name).filter((c) => c !== "Uncategorized");
+    const opts = [
+      { value: "__new__", label: `+ ${T("minab_import_create_group", "Create new group…")}` },
+      ...cats.map((c) => ({ value: c, label: c })),
+    ];
+    D.picker({
+      title: isMove ? T("minab_move_to_group_title", "Move selected servers") : T("minab_add_to_group_title", "Add selected servers to group"),
+      options: opts,
+      onSelect: async (opt) => {
+        if (opt.value === "__new__") {
+          D.prompt({
+            title: T("minab_new_group", "New group"),
+            onSubmit: async (g) => {
+              if (!g) return;
+              await B.call(isMove ? "moveToGroup" : "addToGroup", { uuids: Array.from(selectedUuids), group: g });
+              selectedUuids.clear();
+              reloadState();
+            },
+          });
+        } else {
+          await B.call(isMove ? "moveToGroup" : "addToGroup", { uuids: Array.from(selectedUuids), group: opt.value });
+          selectedUuids.clear();
+          reloadState();
+        }
+      },
+    });
+  }
+
+  function openBackupOrSharePicker(isShare, rows) {
+    const opts = [];
+    if (selectedUuids.size > 0)
+      opts.push({ value: "selected", label: T("minab_configs_backup_scope_selected", "Selected configs (%1$d)", selectedUuids.size), uuids: Array.from(selectedUuids), labelText: "Selected" });
+    if (configsCat !== "__all__")
+      opts.push({ value: "group", label: T("minab_configs_backup_scope_group", "Current group: %1$s (%2$d)", scopeLabel(configsCat), rows.length), uuids: rows.map((r) => r.uuid), labelText: scopeLabel(configsCat) });
+    opts.push({ value: "all", label: T("minab_configs_backup_scope_all", "All configs (%1$d)", appState.profiles.length), uuids: appState.profiles.map((p) => p.uuid), labelText: "All" });
+
+    D.picker({
+      title: isShare ? T("minab_configs_share_short", "Share") : T("minab_configs_backup_scope_title", "Back up configs"),
+      options: opts,
+      onSelect: async (o) => {
+        const res = await B.call("saveBackup", { scopeType: o.value, scopeLabel: o.labelText, uuids: o.uuids, isShare });
+        if (res.saved) MinabToast(`Saved ${res.count} configs`);
+      },
+    });
+  }
+
+  async function startTest(type, targets) {
+    if (!targets || targets.length === 0) return MinabToast(T("minab_no_profiles_in_category", "No servers to test"));
+    testPanel.dismissed = false;
+    if (type === "ping") {
+      await B.call("startPingTest", { uuids: targets.map((x) => x.uuid) });
+    } else {
+      const res = await B.call("startRealTest", { uuids: targets.map((x) => x.uuid) });
+      if (res.adminRequired) {
+        D.confirm({
+          title: T("win_relaunch_admin", "Run as Admin"),
+          message: T("win_admin_banner", "Administrator access is required to create the Wintun VPN adapter."),
+          positiveText: T("win_relaunch_admin", "Run as Admin"),
+          onConfirm: () => B.call("restartAsAdmin", { pendingArg: "--realtest" }),
+        });
+      }
+    }
+  }
+
+  function openSmartToolsFor(rows, curCat) {
+    D.showSmartTools(appState, {
+      redetect: () => {
+        const uncat = appState.profiles.filter((p) => (p.groups || []).length === 1 && p.groups[0] === "Uncategorized");
+        const opts = [];
+        if (selectedUuids.size > 0) opts.push({ value: "sel", label: T("minab_redetect_scope_selected", "Selected (%1$d)", selectedUuids.size), uuids: Array.from(selectedUuids) });
+        if (curCat !== "__all__") opts.push({ value: "grp", label: T("minab_redetect_scope_group", "Group: %1$s (%2$d)", scopeLabel(curCat), rows.length), uuids: rows.map((r) => r.uuid) });
+        if (uncat.length > 0) opts.push({ value: "uncat", label: T("minab_redetect_scope_uncat", "Uncategorized (%1$d)", uncat.length), uuids: uncat.map((r) => r.uuid) });
+        opts.push({ value: "all", label: T("minab_redetect_scope_all", "All configs (%1$d)", appState.profiles.length), uuids: appState.profiles.map((p) => p.uuid) });
+        D.picker({
+          title: T("minab_redetect_title", "Re-detect IP countries"),
+          options: opts,
+          onSelect: (o) => B.call("redetectIp", { uuids: o.uuids }),
+        });
+      },
+      cleanEmpty: () => D.showCleanEmptyDialog(appState, reloadState),
+      dedup: () => {
+        const d = appState.maintenance?.duplicateCount || 0;
+        if (d === 0) return MinabToast(T("minab_no_duplicates", "No duplicate servers found."));
+        D.confirm({
+          title: T("minab_remove_duplicates", "Remove duplicates"),
+          message: T("minab_smart_dedup_confirm", "Merge %1$d duplicate config(s)? Their group memberships and stars will be preserved.", d),
+          positiveText: T("minab_remove_duplicates", "Remove duplicates"),
+          onConfirm: async () => {
+            const res = await B.call("smartDeduplicate");
+            MinabToast(T("minab_duplicates_removed", "Removed %1$d duplicates.", res.removed || 0));
+            reloadState();
+          },
+        });
+      },
+      dead: () => D.showDeadServersDialog(reloadState),
+      failed: () => D.showDeleteFailedDialog(appState, reloadState),
+      categories: () => D.showManageCategories(appState, reloadState),
+    });
+  }
+
+  // --- GRAPH TAB ---
+  async function renderGraph() {
+    const el = document.getElementById("tab-graph");
+    if (!appState) return;
+    graphCache = await B.call("getGraphData", { period: graphPeriod });
+    const conn = appState.connection || {};
+    const buckets = graphCache.buckets || [];
+    const curIdx = buckets.findIndex((b) => b.current);
+    const selBucket = graphSelectedIdx >= 0 && buckets[graphSelectedIdx] ? buckets[graphSelectedIdx] : null;
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_graph_live_card_title", "Live connection speed"))}</div>
+        <div class="graph-speed-grid">
+          <div class="graph-speed-box">
+            <div style="font-size:10.5px;color:var(--text-secondary);">${E(T("minab_graph_download", "Download"))}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--connected);" id="gr-down">↓ ${MinabCharts.formatSpeedBps(conn.downBps)}</div>
+            <div style="font-size:10.5px;color:var(--text-secondary);" id="gr-down-tot">${MinabCharts.formatBytes(conn.downBytes)}</div>
+          </div>
+          <div class="graph-speed-box">
+            <div style="font-size:10.5px;color:var(--text-secondary);">${E(T("minab_graph_upload", "Upload"))}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--indigo);" id="gr-up">↑ ${MinabCharts.formatSpeedBps(conn.upBps)}</div>
+            <div style="font-size:10.5px;color:var(--text-secondary);" id="gr-up-tot">${MinabCharts.formatBytes(conn.upBytes)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_data_used", "Data used"))}</div>
+        <div class="theme-segment" style="margin-top:4px;">
+          <button class="theme-opt ${graphPeriod === "daily" ? "active" : ""}" data-gp="daily">${E(T("minab_data_daily", "Daily"))}</button>
+          <button class="theme-opt ${graphPeriod === "weekly" ? "active" : ""}" data-gp="weekly">${E(T("minab_data_weekly", "Weekly"))}</button>
+          <button class="theme-opt ${graphPeriod === "monthly" ? "active" : ""}" data-gp="monthly">${E(T("minab_data_monthly", "Monthly"))}</button>
+        </div>
+        <div class="graph-bars-wrap" id="graph-bars-scroll"><div id="graph-bars"></div></div>
+        <div class="graph-footer">
+          <span style="color:var(--text-secondary);font-weight:700;">${E(T("minab_data_total", "Total: %1$s", MinabCharts.formatBytes(graphCache.totalBytes)))}</span>
+          <span style="flex:1;text-align:center;" id="gr-sel-detail">${selBucket ? `${E(selBucket.detail)} (${MinabCharts.formatBytes(selBucket.bytes)})` : ""}</span>
+          <button class="btn-icon" id="gr-jump-now" title="Jump to current">⏩</button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px;">
+        <span style="font-weight:700;font-size:13px;">${E(T("minab_live_speed", "Live speed"))}</span>
+        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="gr-log-cb" ${graphLogScale ? "checked" : ""} style="accent-color:var(--indigo);" />
+          <span>${E(T("use_logarithmic_scale", "Logarithmic scale"))}</span>
+        </label>
+      </div>
+
+      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avgmin", "Minute average"))}</span><span style="font-size:10.5px;color:var(--text-secondary);">↓ Emerald · ↑ Indigo</span></div><canvas class="speed-canvas" id="sc-min1"></canvas></div>
+      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("last5minutes", "Last 5 minutes"))}</span></div><canvas class="speed-canvas" id="sc-min5"></canvas></div>
+      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avghour", "Hourly average"))}</span></div><canvas class="speed-canvas" id="sc-hour"></canvas></div>
+    `;
+
+    el.querySelectorAll("[data-gp]").forEach((b) => {
+      b.onclick = () => { graphPeriod = b.getAttribute("data-gp"); graphSelectedIdx = -1; renderGraph(); };
+    });
+    const scrollBox = document.getElementById("graph-bars-scroll");
+    MinabCharts.renderUsageBars(document.getElementById("graph-bars"), buckets, graphSelectedIdx >= 0 ? graphSelectedIdx : curIdx, (idx, b) => {
+      graphSelectedIdx = idx;
+      renderGraph();
+    });
+    document.getElementById("gr-jump-now").onclick = () => {
+      graphSelectedIdx = curIdx;
+      renderGraph().then(() => {
+        const box = document.getElementById("graph-bars-scroll");
+        if (box) box.scrollLeft = box.scrollWidth;
+      });
+    };
+    if (scrollBox && graphSelectedIdx === -1) scrollBox.scrollLeft = scrollBox.scrollWidth;
+    document.getElementById("gr-log-cb").onchange = (e) => { graphLogScale = e.target.checked; renderGraphCanvases(); };
+    renderGraphCanvases();
+  }
+
+  function renderGraphCanvases() {
+    if (!graphCache) return;
+    MinabCharts.renderSpeedLine(document.getElementById("sc-min1"), graphCache.min1, graphLogScale);
+    MinabCharts.renderSpeedLine(document.getElementById("sc-min5"), graphCache.min5, graphLogScale);
+    MinabCharts.renderSpeedLine(document.getElementById("sc-hour"), graphCache.hour, graphLogScale);
+  }
+
+  // --- SETTINGS TAB ---
+  function renderSettings() {
+    const el = document.getElementById("tab-settings");
+    if (!appState) return;
+    const s = appState.settings;
+    const langObj = LANG_OPTIONS.find((x) => x.value === s.language) || LANG_OPTIONS[0];
+    const defProf = appState.profiles.find((p) => p.uuid === s.defaultVpnUuid);
+    const sw = (on) => `<span class="switch ${on ? "on" : ""}"></span>`;
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_appearance_category", "Appearance"))}</div>
+        <div style="font-size:11.5px;font-weight:600;color:var(--text-secondary);">${E(T("minab_theme_title", "Theme"))}</div>
+        <div class="theme-segment">
+          <button class="theme-opt ${s.themeMode === 0 ? "active" : ""}" data-th="0">${E(T("minab_theme_auto_short", "Auto"))}</button>
+          <button class="theme-opt ${s.themeMode === 1 ? "active" : ""}" data-th="1">${E(T("minab_theme_light_short", "Light"))}</button>
+          <button class="theme-opt ${s.themeMode === 2 ? "active" : ""}" data-th="2">${E(T("minab_theme_dark_short", "Dark"))}</button>
+        </div>
+        <div class="setting-row" id="set-lang-row">
+          <div class="setting-info">
+            <div class="setting-title">${E(T("minab_language_title", "Language"))}</div>
+            <div class="setting-sub">${E(langObj.label)}</div>
+          </div>
+          <img class="chip-flag" src="assets/flags/${E(langObj.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_settings_cat_connection", "Connection & Smart VPN"))}</div>
+        <div class="setting-row" id="set-bypass-row">
+          <div class="setting-info"><div class="setting-title">${E(T("win_route_bypass_title", "Route Bypass"))}</div><div class="setting-sub">${(s.bypassRoutes || []).length} rule(s)</div></div>
+          <span>›</span>
+        </div>
+        <div class="setting-row" data-bool="autoFailover"><div class="setting-info"><div class="setting-title">${E(T("minab_settings_failover_short", "Auto-failover"))}</div><div class="setting-sub">${E(T("minab_failover_summary", "Switch up to 3 healthy backups on drop"))}</div></div>${sw(s.autoFailover)}</div>
+        <div class="setting-row" data-bool="netChangeReconnect"><div class="setting-info"><div class="setting-title">${E(T("netchange", "Reconnect on network change"))}</div><div class="setting-sub">${E(T("netchange_summary", ""))}</div></div>${sw(s.netChangeReconnect)}</div>
+        <div class="setting-row" data-bool="showSpeedNotification"><div class="setting-info"><div class="setting-title">${E(T("minab_show_speed_notification", "Show speed in Tray tooltip"))}</div><div class="setting-sub">${E(T("minab_show_speed_notification_summary", ""))}</div></div>${sw(s.showSpeedNotification)}</div>
+        <div class="setting-row" id="set-defvpn-row"><div class="setting-info"><div class="setting-title">${E(T("defaultvpn", "Default VPN"))}</div><div class="setting-sub">${E(defProf ? defProf.name : T("minab_settings_default_vpn_none", "Not set"))}</div></div><span>›</span></div>
+        <div class="setting-row" data-bool="keepVpnConnected"><div class="setting-info"><div class="setting-title">${E(T("keep_vpn_connected", "Connect on startup"))}</div><div class="setting-sub">${E(T("keep_vpn_connected_summary", ""))}</div></div>${sw(s.keepVpnConnected)}</div>
+        <div class="setting-row" data-bool="startWithWindows"><div class="setting-info"><div class="setting-title">${E(T("win_start_with_windows", "Start with Windows"))}</div><div class="setting-sub">${E(T("win_start_with_windows_summary", ""))}</div></div>${sw(s.startWithWindows)}</div>
+        <div class="setting-row" data-bool="minimizeToTray"><div class="setting-info"><div class="setting-title">${E(T("win_minimize_to_tray", "Minimize to System Tray"))}</div><div class="setting-sub">${E(T("win_minimize_to_tray_summary", ""))}</div></div>${sw(s.minimizeToTray)}</div>
+        <div class="setting-row" data-bool="floatingWidgetEnabled"><div class="setting-info"><div class="setting-title">${E(T("win_floating_widget", "Floating Desktop Widget"))}</div><div class="setting-sub">${E(T("win_floating_widget_summary", ""))}</div></div>${sw(s.floatingWidgetEnabled)}</div>
+        <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", ""))}</div></div><span>📌</span></div>
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_settings_cat_privacy", "Network & Privacy"))}</div>
+        <div class="setting-row" data-bool="encryptProfiles"><div class="setting-info"><div class="setting-title">${E(T("encrypt_profiles", "Encrypt saved credentials (DPAPI)"))}</div><div class="setting-sub">${E(T("encrypt_profiles_summary", ""))}</div></div>${sw(s.encryptProfiles)}</div>
+        <div class="setting-row" data-bool="useSystemProxy"><div class="setting-info"><div class="setting-title">${E(T("use_system_proxy", "Use system proxy"))}</div><div class="setting-sub">${E(T("use_system_proxy_summary", ""))}</div></div>${sw(s.useSystemProxy)}</div>
+        <div class="setting-row" data-bool="screenOffPause"><div class="setting-info"><div class="setting-title">${E(T("screenoff_title", "Pause VPN on system sleep"))}</div></div>${sw(s.screenOffPause)}</div>
+      </div>
+
+      <div class="card">
+        <div class="setting-row" id="set-adv-toggle" style="border:none;padding:2px 0;">
+          <div class="setting-info"><div class="settings-card-title" style="margin:0;">${E(T("minab_settings_cat_advanced", "Advanced"))}</div><div class="setting-sub">${E(T("minab_settings_cat_advanced_hint", "OpenVPN engine, tools & folders"))}</div></div>
+          <span>${advancedOpen ? "▲" : "▼"}</span>
+        </div>
+        ${advancedOpen ? `
+          <div class="setting-row" data-bool="showLogWindow"><div class="setting-info"><div class="setting-title">${E(T("show_log_window", "Show log window on connect"))}</div></div>${sw(s.showLogWindow)}</div>
+          <div class="setting-row" id="set-ovpn-exe"><div class="setting-info"><div class="setting-title">${E(T("win_openvpn_path_title", "OpenVPN Engine Path"))}</div><div class="setting-sub">${E(s.customOpenVpnPath || T("win_openvpn_path_bundled", "Bundled OpenVPN 2.6.23 + Wintun"))}</div></div><span>📁</span></div>
+          <div class="setting-row" id="set-ossl-row"><div class="setting-info"><div class="setting-title">${E(T("osslspeedtest", "OpenSSL Speed Test"))}</div></div><span>⚡</span></div>
+          <div class="setting-row" id="set-data-dir"><div class="setting-info"><div class="setting-title">${E(T("win_open_data_folder", "Open Data Folder"))}</div><div class="setting-sub">${E(T("win_open_data_folder_summary", ""))}</div></div><span>📂</span></div>
+        ` : ""}
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_settings_cat_help", "Help & Diagnostics"))}</div>
+        <div class="setting-row" id="set-upd-row"><div class="setting-info"><div class="setting-title">${E(T("minab_check_update", "Check for updates"))}</div><div class="setting-sub">${E(T("minab_check_update_summary", ""))}</div></div><span>↻</span></div>
+        <div class="setting-row" id="set-faq-row"><div class="setting-info"><div class="setting-title">${E(T("faq", "FAQ"))}</div><div class="setting-sub">${E(T("minab_faq_settings_summary", ""))}</div></div><span>?</span></div>
+        <div class="setting-row" id="set-ovpnlog-row"><div class="setting-info"><div class="setting-title">${E(T("openvpn_log", "OpenVPN Log"))}</div><div class="setting-sub">${E(T("minab_openvpn_log_summary", ""))}</div></div><span>📜</span></div>
+        <div class="setting-row" id="set-diag-row"><div class="setting-info"><div class="setting-title">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</div><div class="setting-sub">${E(appState.hasSavedCrash ? T("minab_crash_report_summary_pending", "Crash available") : T("minab_crash_report_summary_clean", "No crashes recorded"))}</div></div><span>🐞</span></div>
+      </div>
+    `;
+
+    el.querySelectorAll("[data-th]").forEach((b) => {
+      b.onclick = async () => {
+        const m = Number(b.getAttribute("data-th"));
+        appState.settings = await B.call("updateSettings", { themeMode: m });
+        applyTheme(m);
+        renderSettings();
+      };
+    });
+    el.querySelectorAll("[data-bool]").forEach((row) => {
+      row.onclick = async () => {
+        const k = row.getAttribute("data-bool");
+        appState.settings = await B.call("updateSettings", { [k]: !s[k] });
+        renderSettings();
+      };
+    });
+    document.getElementById("set-lang-row").onclick = () => {
+      D.picker({
+        title: T("minab_language_title", "Language"),
+        options: LANG_OPTIONS,
+        selectedValue: s.language,
+        onSelect: async (o) => {
+          appState.settings = await B.call("updateSettings", { language: o.value });
+          await window.MinabI18n.setLanguage(o.value);
+          renderActiveTab();
+        },
+      });
+    };
+    document.getElementById("set-bypass-row").onclick = () => {
+      D.openModal({
+        title: T("win_route_bypass_title", "Route Bypass"),
+        bodyHtml: `
+          <div style="color:var(--text-secondary);margin-bottom:8px;">${E(T("win_route_bypass_hint", "Enter one IP or CIDR per line:"))}</div>
+          <textarea class="log-pre" id="bypass-ta" style="min-height:130px;width:100%;">${E((s.bypassRoutes || []).join("\n"))}</textarea>
+        `,
+        buttonsHtml: `<button class="btn btn-outline" id="dlg-c">${E(T("cancel", "Cancel"))}</button><button class="btn btn-primary" id="dlg-s">${E(T("save", "Save"))}</button>`,
+        onBind: () => {
+          document.getElementById("dlg-c").onclick = D.closeModal;
+          document.getElementById("dlg-s").onclick = async () => {
+            const lines = document.getElementById("bypass-ta").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+            appState.settings = await B.call("updateSettings", { bypassRoutes: lines });
+            D.closeModal();
+            renderSettings();
+          };
+        },
+      });
+    };
+    document.getElementById("set-defvpn-row").onclick = () => {
+      const opts = [
+        { value: "", label: T("minab_settings_none_option", "None") },
+        ...appState.profiles.map((p) => ({ value: p.uuid, label: p.name, flag: p.flag })),
+      ];
+      D.picker({
+        title: T("defaultvpn", "Default VPN"),
+        options: opts,
+        selectedValue: s.defaultVpnUuid,
+        onSelect: async (o) => { appState.settings = await B.call("updateSettings", { defaultVpnUuid: o.value }); renderSettings(); },
+      });
+    };
+    document.getElementById("set-shortcut-row").onclick = async () => {
+      const res = await B.call("createDesktopShortcut");
+      MinabToast(res.created ? T("win_shortcut_created", "Desktop shortcut created.") : "Could not create shortcut");
+    };
+    document.getElementById("set-adv-toggle").onclick = () => { advancedOpen = !advancedOpen; renderSettings(); };
+    if (advancedOpen) {
+      document.getElementById("set-ovpn-exe").onclick = async () => { await B.call("browseOpenVpnExe"); reloadState(); };
+      document.getElementById("set-data-dir").onclick = () => B.call("openDataFolder");
+      document.getElementById("set-ossl-row").onclick = async () => {
+        MinabToast("Running OpenSSL benchmark (~2s)...");
+        const res = await B.call("runOpenSslSpeed");
+        D.openModal({
+          title: T("osslspeedtest", "OpenSSL Speed Test"),
+          bodyHtml: `<pre class="log-pre">${E(res.output || "")}</pre>`,
+          buttonsHtml: `<button class="btn btn-primary" id="dlg-c">${E(T("close", "Close"))}</button>`,
+          onBind: () => { document.getElementById("dlg-c").onclick = D.closeModal; },
+        });
+      };
+    }
+    document.getElementById("set-upd-row").onclick = () => triggerUpdateCheck(true);
+    document.getElementById("set-faq-row").onclick = openFaqOverlay;
+    document.getElementById("set-ovpnlog-row").onclick = () => openDiagnosticsOverlay("ovpnlog");
+    document.getElementById("set-diag-row").onclick = () => openDiagnosticsOverlay("overview");
+  }
+
+  // --- ABOUT TAB ---
+  function renderAbout() {
+    const el = document.getElementById("tab-about");
+    if (!appState) return;
+    el.innerHTML = `
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="assets/logo.png" style="width:42px;height:42px;border-radius:10px;" />
+          <div style="flex:1;">
+            <div style="font-size:15.5px;font-weight:700;">${E(T("app", "Minab OpenVPN"))}</div>
+            <div style="font-size:11px;color:var(--text-secondary);">${E(T("minab_about_subtitle", "Fast, clean OpenVPN client"))}</div>
+          </div>
+          <span class="pct-pill">v${E(appState.appVersion)}</span>
+        </div>
+        <div style="height:1px;background:var(--divider);margin:8px 0;"></div>
+        <div class="memorial-line">${E(T("minab_memorial", "In memory of 168 children of Minab"))}</div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span class="settings-card-title" style="margin:0;">${E(T("minab_about_update_card_title", "App updates"))}</span>
+          ${updateResult?.latestTag ? `<span class="pct-pill">${E(updateResult.latestTag)}</span>` : ""}
+        </div>
+        ${updateChecking ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-secondary);"><span class="spinner indigo"></span><span>${E(T("minab_update_checking", "Checking…"))}</span></div>` : ""}
+        ${updateResult ? `
+          <div style="margin-top:8px;background:var(--stat-bg);padding:8px;border-radius:8px;font-size:11.5px;">
+            ${updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
+          </div>` : ""}
+        ${updateResult?.updateAvailable && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</button>` : ""}
+        <button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${E(T("minab_check_update", "Check for updates"))}</button>
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_about_highlights_title", "Features"))}</div>
+        <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.55;">${E(T("minab_about_highlights_body", ""))}</div>
+      </div>
+
+      <div class="card">
+        <div class="settings-card-title">${E(T("minab_about_links_title", "Project & Source"))}</div>
+        <div class="action-row" style="margin-top:6px;">
+          <button class="btn btn-outline btn-sm" id="ab-gh-btn">${E(T("minab_about_open_github", "GitHub Repository"))}</button>
+          <button class="btn btn-outline btn-sm" id="ab-rel-btn">${E(T("minab_about_open_releases", "Releases & Downloads"))}</button>
+        </div>
+        <div style="font-size:10.5px;color:var(--text-secondary);">${E(T("minab_about_credits", "GNU GPLv2 open-source."))}</div>
+      </div>
+    `;
+    document.getElementById("ab-chk-btn").onclick = () => triggerUpdateCheck(true);
+    const dl = document.getElementById("ab-dl-btn");
+    if (dl) dl.onclick = () => B.call("openExternalUrl", { url: updateResult.downloadUrl });
+    document.getElementById("ab-gh-btn").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN" });
+    document.getElementById("ab-rel-btn").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN/releases" });
+  }
+
+  async function triggerUpdateCheck(force) {
+    updateChecking = true;
+    if (activeTab === "about") renderAbout();
+    updateResult = await B.call("checkUpdates", { force });
+    updateChecking = false;
+    renderActiveTab();
+  }
+
+  // --- OVERLAYS: BULK IMPORT, FAQ, DIAGNOSTICS, EDIT CONFIG ---
+  function openBulkImportOverlay() {
+    const host = document.getElementById("overlay-host");
+    let targetGroup = "__auto__";
+    let skipIp = false;
+    let lastSummary = null;
+    const cats = (appState?.categories || []).map((c) => c.name).filter((c) => c !== "Uncategorized");
+
+    const draw = () => {
+      host.classList.remove("hidden");
+      host.innerHTML = `
+        <div class="overlay-head">
+          <span style="font-weight:700;font-size:15px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
+          <button class="btn-icon" id="ov-close">✕</button>
+        </div>
+        <div class="overlay-body">
+          ${lastSummary ? `
+            <div class="card" style="border-color:var(--connected);background:var(--connected-bg);">
+              <div style="font-weight:700;color:var(--connected);">✓ ${E(T("minab_bulk_done_title", "Configs added successfully"))}</div>
+              <div style="font-size:12px;margin:4px 0 8px;">${E(T("minab_bulk_done_detail", "%1$d imported · %2$d skipped · %3$d failed", lastSummary.imported, lastSummary.skipped, lastSummary.failed))}</div>
+              <button class="btn btn-primary btn-sm" id="bi-done-home" style="width:100%;">${E(T("minab_bulk_back_home", "Done · Back to menu"))}</button>
+            </div>` : ""}
+
+          ${redetectProgress?.running ? `
+            <div class="card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span id="bi-redetect-label">🌐 ${E(T("minab_import_categorising", "Detecting countries… %1$d / %2$d", redetectProgress.done, redetectProgress.total))}</span>
+                <button class="btn-cancel-test" id="bi-skip-ip">${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</button>
+              </div>
+            </div>` : ""}
+
+          <div class="card">
+            <div class="drop-zone" id="bi-drop">${E(T("win_drop_hint", "Drag & drop .ovpn / .zip files here"))}</div>
+            <div class="action-row" style="margin-bottom:0;">
+              <button class="btn btn-primary" id="bi-pick-ovpn">${E(T("minab_pick_files", "Select .ovpn files"))}</button>
+              <button class="btn btn-outline" id="bi-pick-zip">${E(T("minab_pick_zip", "Select .zip"))}</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="settings-card-title">${E(T("minab_bulk_step_group", "Group & country detection"))}</div>
+            <select class="input-box" id="bi-group-sel" style="margin-bottom:8px;">
+              <option value="__auto__" ${targetGroup === "__auto__" ? "selected" : ""}>${E(T("minab_import_category_all", "Auto-detect country by IP"))}</option>
+              <option value="__new__">+ ${E(T("minab_import_create_group", "Create new group…"))}</option>
+              ${cats.map((c) => `<option value="${E(c)}" ${targetGroup === c ? "selected" : ""}>${E(c)}</option>`).join("")}
+            </select>
+            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
+              <input type="checkbox" id="bi-skip-cb" ${skipIp ? "checked" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
+              <span>${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</span>
+            </label>
+          </div>
+
+          <div class="card">
+            <div class="settings-card-title">${E(T("minab_bulk_step_more", "Link import & backup"))}</div>
+            <div style="display:flex;gap:6px;margin-bottom:8px;">
+              <input class="input-box" id="bi-url-inp" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" />
+              <button class="btn btn-outline btn-sm" id="bi-fetch-url">${E(T("minab_fetch_url", "Fetch"))}</button>
+            </div>
+            <button class="btn btn-outline btn-sm" id="bi-restore-btn" style="width:100%;">📦 ${E(T("minab_restore_backup", "Restore backup"))}</button>
+          </div>
+
+          <div class="card">
+            <div class="settings-card-title">${E(T("minab_bulk_step_login", "Shared login (optional)"))}</div>
+            <div class="scope-box scope-green">${E(T("minab_bulk_credentials_scope_new", "Applies only to configs imported right now"))}</div>
+            <input class="input-box" id="bi-user" placeholder="${E(T("minab_username", "Username"))}" style="margin-bottom:6px;" />
+            <input class="input-box" id="bi-pass" type="password" placeholder="${E(T("minab_password", "Password"))}" />
+          </div>
+        </div>
+      `;
+
+      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
+      activeDiagOverlayTab = tab;
+      const doneBtn = document.getElementById("bi-done-home");
+      if (doneBtn) doneBtn.onclick = () => host.classList.add("hidden");
+      const skipBtn = document.getElementById("bi-skip-ip");
+      if (skipBtn) skipBtn.onclick = () => B.call("cancelRedetectIp");
+
+      document.getElementById("bi-group-sel").onchange = (e) => {
+        if (e.target.value === "__new__") {
+          D.prompt({
+            title: T("minab_new_group", "New group"),
+            onSubmit: (g) => {
+              if (g) { cats.unshift(g); targetGroup = g; } else targetGroup = "__auto__";
+              draw();
+            },
+          });
+        } else targetGroup = e.target.value;
+      };
+      document.getElementById("bi-skip-cb").onchange = (e) => { skipIp = e.target.checked; };
+
+      const handleImportRes = async (res) => {
+        if (!res || res.cancelled) return;
+        lastSummary = res;
+        await reloadState();
+        draw();
+        const uVal = document.getElementById("bi-user")?.value.trim();
+        const pVal = document.getElementById("bi-pass")?.value;
+        if (res.imported > 0 && !uVal && !pVal && res.importedUuids?.length) {
+          D.showCredentials({
+            title: T("minab_configs_login_btn", "Set username & password"),
+            scopeSummary: T("minab_bulk_credentials_scope_new", "Applies only to imported configs"),
+            isAllWarning: false,
+            targetUuids: res.importedUuids,
+            state: appState,
+            onDone: reloadState,
+          });
+        }
+      };
+
+      document.getElementById("bi-pick-ovpn").onclick = async () => {
+        const res = await B.call("pickAndImportFiles", {
+          isZip: false,
+          group: targetGroup,
+          autoDetect: targetGroup === "__auto__",
+          username: document.getElementById("bi-user").value.trim(),
+          password: document.getElementById("bi-pass").value,
+          skipIp,
+        });
+        handleImportRes(res);
+      };
+      document.getElementById("bi-pick-zip").onclick = async () => {
+        const res = await B.call("pickAndImportFiles", {
+          isZip: true,
+          group: targetGroup,
+          autoDetect: targetGroup === "__auto__",
+          username: document.getElementById("bi-user").value.trim(),
+          password: document.getElementById("bi-pass").value,
+          skipIp,
+        });
+        handleImportRes(res);
+      };
+      document.getElementById("bi-fetch-url").onclick = async () => {
+        const url = document.getElementById("bi-url-inp").value.trim();
+        if (!url) return;
+        const res = await B.call("importFromUrl", {
+          url,
+          group: targetGroup,
+          autoDetect: targetGroup === "__auto__",
+          username: document.getElementById("bi-user").value.trim(),
+          password: document.getElementById("bi-pass").value,
+          skipIp,
+        });
+        handleImportRes(res);
+      };
+      document.getElementById("bi-restore-btn").onclick = async () => {
+        const insp = await B.call("pickBackupInspect");
+        if (insp.cancelled) return;
+        if (!insp.preview?.wasBackup) return MinabToast("Selected ZIP does not contain minab-backup.json");
+        D.confirm({
+          title: T("minab_restore_preview_title", "Backup details"),
+          message: T("minab_restore_preview_msg", "Scope: %1$s\nServers: %2$d\nExported: %3$s\n\nCredentials are never stored in backup files.", insp.preview.scopeLabel, insp.preview.profileCount, insp.preview.exportedAtFormatted),
+          positiveText: T("minab_restore_backup", "Restore backup"),
+          onConfirm: async () => {
+            const rr = await B.call("restoreBackup", { path: insp.path });
+            if (rr.ok) {
+              lastSummary = { imported: rr.result.imported, skipped: rr.result.skippedDuplicates, failed: rr.result.failed };
+              await reloadState();
+              draw();
+            } else MinabToast(rr.result?.error || "Restore failed");
+          },
+        });
+      };
+
+      const drop = document.getElementById("bi-drop");
+      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("dragover"); };
+      drop.ondragleave = () => drop.classList.remove("dragover");
+      drop.ondrop = async (e) => {
+        e.preventDefault();
+        drop.classList.remove("dragover");
+        const dropped = Array.from(e.dataTransfer.files || []);
+        const files = [];
+        for (const f of dropped) {
+          const buf = await f.arrayBuffer();
+          const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+          files.push({ name: f.name, base64: b64 });
+        }
+        const res = await B.call("importDroppedFiles", {
+          files,
+          group: targetGroup,
+          autoDetect: targetGroup === "__auto__",
+          username: document.getElementById("bi-user").value.trim(),
+          password: document.getElementById("bi-pass").value,
+          skipIp,
+        });
+        handleImportRes(res);
+      };
+    };
+    draw();
+  }
+
+  function openFaqOverlay() {
+    const host = document.getElementById("overlay-host");
+    const items = [
+      ["start", "minab_faq_v98_import_title", "minab_faq_v98_import_body", ["#import", "#zip", "#geoip"]],
+      ["start", "minab_faq_v98_creds_title", "minab_faq_v98_creds_body", ["#credentials", "#userpass", "#security"]],
+      ["groups", "minab_faq_v98_multigroup_title", "minab_faq_v98_multigroup_body", ["#groups", "#favorites", "#unique"]],
+      ["groups", "minab_faq_v98_dedup_empty_title", "minab_faq_v98_dedup_empty_body", ["#duplicates", "#cleanup", "#groups"]],
+      ["testing", "minab_faq_v98_tests_title", "minab_faq_v98_tests_body", ["#ping", "#realtest", "#test"]],
+      ["testing", "minab_faq_v98_dead_servers_title", "minab_faq_v98_dead_servers_body", ["#deadservers", "#cleanup"]],
+      ["testing", "minab_faq_v98_history_title", "minab_faq_v98_history_body", ["#history", "#network"]],
+      ["start", "minab_faq_v98_smarttools_title", "minab_faq_v98_smarttools_body", ["#smarttools", "#cleanup"]],
+      ["groups", "minab_faq_v98_backup_share_title", "minab_faq_v98_backup_share_body", ["#backup", "#share", "#windows"]],
+      ["testing", "minab_faq_v98_best_failover_title", "minab_faq_v98_best_failover_body", ["#best", "#failover"]],
+      ["start", "minab_faq_v98_ip_widget_perapp_title", "minab_faq_v98_ip_widget_perapp_body", ["#ipcheck", "#widget"]],
+      ["trouble", "minab_faq_v98_disconnect_notif_title", "minab_faq_v98_disconnect_notif_body", ["#disconnect"]],
+      ["trouble", "minab_faq_v98_diagnostics_title", "minab_faq_v98_diagnostics_body", ["#logs", "#diagnostics", "#privacy"]],
+    ];
+    let cat = "all", q = "", tag = "", expanded = new Set([0]);
+
+    const draw = () => {
+      host.classList.remove("hidden");
+      const filtered = items
+        .map((it, idx) => ({ cat: it[0], title: T(it[1], it[1]), body: T(it[2], it[2]), tags: it[3], idx }))
+        .filter((x) => {
+          if (cat !== "all" && x.cat !== cat) return false;
+          if (tag && !x.tags.includes(tag)) return false;
+          if (q && !(x.title + " " + x.body + " " + x.tags.join(" ")).toLowerCase().includes(q.toLowerCase())) return false;
+          return true;
+        });
+      host.innerHTML = `
+        <div class="overlay-head">
+          <span style="font-weight:700;font-size:15px;">${E(T("faq", "FAQ"))}</span>
+          <button class="btn-icon" id="ov-close">✕</button>
+        </div>
+        <div class="overlay-body">
+          <input class="input-box" id="faq-q" value="${E(q)}" placeholder="${E(T("minab_faq_search_hint", "Search questions or #tags…"))}" style="margin-bottom:8px;" />
+          <div class="chips-scroll" style="margin-bottom:8px;">
+            ${[
+              ["all", T("minab_all_tab", "All")],
+              ["start", T("minab_faq_cat_start", "Getting Started")],
+              ["testing", T("minab_faq_cat_testing", "Testing & Speed")],
+              ["groups", T("minab_faq_cat_groups", "Groups & Backups")],
+              ["trouble", T("minab_faq_cat_troubleshoot", "VPN & Privacy")],
+            ].map(([k, l]) => `<button class="chip ${cat === k ? "selected" : ""}" data-fcat="${k}">${E(l)}</button>`).join("")}
+          </div>
+          ${tag ? `<div style="margin-bottom:8px;"><button class="chip selected" id="faq-clr-tag">${E(tag)} ✕</button></div>` : ""}
+          ${filtered.map((x) => `
+            <div class="faq-card">
+              <div class="faq-q" data-fq="${x.idx}"><span>${E(x.title)}</span><span>${expanded.has(x.idx) ? "▲" : "▼"}</span></div>
+              ${expanded.has(x.idx) ? `<div class="faq-a">${x.body}<div class="faq-tags">${x.tags.map((tg) => `<span class="faq-tag" data-ftag="${tg}">${tg}</span>`).join("")}</div></div>` : ""}
+            </div>`).join("")}
+        </div>`;
+      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
+      activeDiagOverlayTab = tab;
+      const qi = document.getElementById("faq-q");
+      qi.oninput = (e) => { q = e.target.value; draw(); const ni = document.getElementById("faq-q"); ni?.focus(); };
+      host.querySelectorAll("[data-fcat]").forEach((c) => { c.onclick = () => { cat = c.getAttribute("data-fcat"); draw(); }; });
+      if (document.getElementById("faq-clr-tag")) document.getElementById("faq-clr-tag").onclick = () => { tag = ""; draw(); };
+      host.querySelectorAll("[data-fq]").forEach((h) => { h.onclick = () => { const i = Number(h.getAttribute("data-fq")); if (expanded.has(i)) expanded.delete(i); else expanded.add(i); draw(); }; });
+      host.querySelectorAll("[data-ftag]").forEach((tg) => { tg.onclick = () => { tag = tg.getAttribute("data-ftag"); draw(); }; });
+    };
+    draw();
+  }
+
+  async function openDiagnosticsOverlay(initialTab) {
+    const host = document.getElementById("overlay-host");
+    let tab = initialTab || "overview";
+    const data = await B.call("getDiagnostics");
+    const draw = () => {
+      host.classList.remove("hidden");
+      const text = tab === "crashes" ? (data.crashes || T("minab_crash_report_empty", "None"))
+        : tab === "applog" ? (data.appLog || T("minab_diag_empty_applog", "No events yet"))
+        : tab === "ovpnlog" ? (data.ovpnLog || T("minab_diag_empty_ovpnlog", "No OpenVPN logs yet"))
+        : `${data.overview}\n\n${T("minab_diag_github_howto", "")}`;
+      host.innerHTML = `
+        <div class="overlay-head">
+          <span style="font-weight:700;font-size:15px;">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</span>
+          <button class="btn-icon" id="ov-close">✕</button>
+        </div>
+        <div class="overlay-body">
+          <div class="scope-box scope-green">${E(T("minab_diag_local_only_banner", "100% local & private"))}</div>
+          <div class="card" id="diag-gh" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-weight:600;color:var(--indigo);">${E(T("minab_diag_github_title", "Report issue on GitHub"))}</span><span>↗</span>
+          </div>
+          <div class="chips-scroll" style="margin-bottom:8px;">
+            <button class="chip ${tab === "overview" ? "selected" : ""}" data-dt="overview">${E(T("minab_diag_tab_overview", "Overview"))}</button>
+            <button class="chip ${tab === "crashes" ? "selected" : ""}" data-dt="crashes">${E(T("minab_diag_tab_crashes", "Crashes"))}</button>
+            <button class="chip ${tab === "applog" ? "selected" : ""}" data-dt="applog">${E(T("minab_diag_tab_applog", "App Log"))}</button>
+            <button class="chip ${tab === "ovpnlog" ? "selected" : ""}" data-dt="ovpnlog">${E(T("minab_diag_tab_ovpnlog", "OpenVPN Log"))}</button>
+          </div>
+          <pre class="log-pre" id="diag-log-pre">${E(text)}</pre>
+          <div class="action-row" style="margin-top:10px;">
+            <button class="btn btn-primary btn-sm" id="dg-save">💾 ${E(T("minab_diag_download_txt", "Download .txt"))}</button>
+            <button class="btn btn-outline btn-sm" id="dg-copy">📋 ${E(T("minab_diag_copy", "Copy"))}</button>
+            <button class="btn btn-danger-outline btn-sm" id="dg-clr">🗑 ${E(T("minab_crash_clear", "Clear"))}</button>
+          </div>
+        </div>`;
+      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
+      activeDiagOverlayTab = tab;
+      document.getElementById("diag-gh").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN/issues" });
+      host.querySelectorAll("[data-dt]").forEach((b) => { b.onclick = () => { tab = b.getAttribute("data-dt"); draw(); }; });
+      document.getElementById("dg-save").onclick = async () => { const r = await B.call("saveDiagnosticsTxt"); if (r.saved) MinabToast(T("minab_diag_saved_toast", "Saved .txt")); };
+      document.getElementById("dg-copy").onclick = () => B.call("copyText", { text }).then(() => MinabToast(T("minab_diag_copied", "Copied")));
+      document.getElementById("dg-clr").onclick = () => D.confirm({
+        title: T("minab_crash_clear", "Clear log"),
+        message: T("minab_diag_clear_confirm", "Clear crash and breadcrumb logs?"),
+        danger: true,
+        onConfirm: async () => { await B.call("clearDiagnostics"); openDiagnosticsOverlay(tab); },
+      });
+    };
+    draw();
+  }
+
+  async function openEditConfigOverlay(uuid) {
+    const host = document.getElementById("overlay-host");
+    const d = await B.call("getProfileDetail", { uuid });
+    host.classList.remove("hidden");
+    host.innerHTML = `
+      <div class="overlay-head">
+        <span style="font-weight:700;font-size:15px;">${E(d.name)}</span>
+        <button class="btn-icon" id="ov-close">✕</button>
+      </div>
+      <div class="overlay-body">
+        <div class="card">
+          <div class="settings-card-title">${E(T("basic_settings", "Basic Settings"))}</div>
+          <label style="font-size:11px;color:var(--text-secondary);">${E(T("profilename", "Profile Name"))}</label>
+          <input class="input-box" id="ed-name" value="${E(d.name)}" style="margin:4px 0 8px;" />
+          <label style="font-size:11px;color:var(--text-secondary);">${E(T("minab_username", "Username"))}</label>
+          <input class="input-box" id="ed-user" value="${E(d.username || "")}" style="margin:4px 0 8px;" />
+          <label style="font-size:11px;color:var(--text-secondary);">${E(T("minab_password", "Password"))}</label>
+          <input class="input-box" id="ed-pass" type="password" value="${E(d.password || "")}" style="margin:4px 0 4px;" />
+        </div>
+        <div class="card">
+          <div class="settings-card-title">${E(T("win_raw_ovpn", "Generated / Raw .ovpn"))}</div>
+          <textarea class="log-pre" id="ed-raw" style="width:100%;min-height:240px;">${E(d.rawOvpn || "")}</textarea>
+        </div>
+        <div class="action-row">
+          <button class="btn btn-outline" id="ed-exp">📤 ${E(T("win_export_ovpn", "Export clean .ovpn"))}</button>
+          <button class="btn btn-primary" id="ed-save">💾 ${E(T("save", "Save"))}</button>
+        </div>
+      </div>`;
+    document.getElementById("ov-close").onclick = () => host.classList.add("hidden");
+    document.getElementById("ed-exp").onclick = () => B.call("exportSingleOvpn", { uuid });
+    document.getElementById("ed-save").onclick = async () => {
+      await B.call("updateProfileDetails", {
+        uuid,
+        name: document.getElementById("ed-name").value.trim(),
+        username: document.getElementById("ed-user").value.trim(),
+        password: document.getElementById("ed-pass").value,
+        rawOvpn: document.getElementById("ed-raw").value,
+      });
+      host.classList.add("hidden");
+      MinabToast("Saved");
+      reloadState();
+    };
+  }
+
+  // --- NAVIGATION & BOOT ---
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === tab));
+    document.querySelectorAll(".tab-page").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+    document.getElementById("btn-top-smart").classList.toggle("hidden", tab !== "configs");
+    renderActiveTab();
+  }
+
+  function renderActiveTab() {
+    document.getElementById("smart-tools-dot")?.classList.toggle("hidden", !appState?.smartDot);
+    if (activeTab === "home") renderHome();
+    else if (activeTab === "configs") renderConfigs();
+    else if (activeTab === "graph") renderGraph();
+    else if (activeTab === "settings") renderSettings();
+    else if (activeTab === "about") renderAbout();
+  }
+
+  async function reloadState() {
+    appState = await B.call("getState");
+    applyTheme(appState.settings?.themeMode ?? 0);
+    await window.MinabI18n.setLanguage(appState.settings?.language ?? "system");
+    renderActiveTab();
+  }
+
+  async function init() {
+    document.querySelectorAll(".nav-tab").forEach((b) => {
+      b.onclick = () => switchTab(b.getAttribute("data-tab"));
+    });
+    document.getElementById("btn-top-import").onclick = openBulkImportOverlay;
+    document.getElementById("btn-top-smart").onclick = () => {
+      const rows = filterAndSort(configsCat, configsSearch, false);
+      openSmartToolsFor(rows, configsCat);
+    };
+
+    B.on("profilesChanged", reloadState);
+    B.on("ipUpdated", (ipInfo) => {
+      if (appState?.connection) appState.connection.ipInfo = ipInfo;
+      if (activeTab === "home") renderHome();
+    });
+    B.on("connectionChanged", (conn) => {
+      if (appState) appState.connection = conn;
+      if (homeOrb) homeOrb.setState(appState?.testRunning ? "disabled" : conn.state || "disconnected");
+      if (activeTab === "home") renderHome();
+      else if (activeTab === "configs") renderConfigs();
+    });
+    B.on("testingUuids", (p) => {
+      if (appState) appState.testingUuids = p?.uuids || [];
+      if (activeTab === "home") renderHome();
+      else if (activeTab === "configs") renderConfigs();
+    });
+    B.on("testProgress", (p) => {
+      testPanel = { ...p, dismissed: false };
+      if (appState) appState.testRunning = !!p.running;
+      if (activeTab === "home") renderHome();
+      else if (activeTab === "configs") renderConfigs();
+    });
+    B.on("trafficTick", (tick) => {
+      if (appState?.connection) {
+        Object.assign(appState.connection, tick);
+        const dl = document.getElementById("hl-down");
+        const up = document.getElementById("hl-up");
+        const dur = document.getElementById("hl-dur");
+        const tot = document.getElementById("hl-tot");
+        if (dl) dl.textContent = `↓ ${MinabCharts.formatSpeedBps(tick.downBps)}`;
+        if (up) up.textContent = `↑ ${MinabCharts.formatSpeedBps(tick.upBps)}`;
+        if (dur) dur.textContent = formatDuration(tick.connectedSinceMs);
+        if (tot) tot.textContent = MinabCharts.formatBytes((tick.downBytes || 0) + (tick.upBytes || 0));
+        if (activeTab === "graph") {
+          const gd = document.getElementById("gr-down");
+          const gu = document.getElementById("gr-up");
+          const gdt = document.getElementById("gr-down-tot");
+          const gut = document.getElementById("gr-up-tot");
+          if (gd) gd.textContent = `↓ ${MinabCharts.formatSpeedBps(tick.downBps)}`;
+          if (gu) gu.textContent = `↑ ${MinabCharts.formatSpeedBps(tick.upBps)}`;
+          if (gdt) gdt.textContent = MinabCharts.formatBytes(tick.downBytes);
+          if (gut) gut.textContent = MinabCharts.formatBytes(tick.upBytes);
+          B.call("getGraphData", { period: graphPeriod }).then((d) => {
+            graphCache = d;
+            renderGraphCanvases();
+          }).catch(() => {});
+        }
+      }
+    });
+    B.on("openVpnLogLine", (p) => {
+      if (activeDiagOverlayTab === "ovpnlog" && p?.line) {
+        const pre = document.getElementById("diag-log-pre");
+        if (pre) {
+          pre.textContent = (pre.textContent ? pre.textContent + "\n" : "") + p.line;
+          pre.scrollTop = pre.scrollHeight;
+        }
+      }
+    });
+    B.on("redetectProgress", (p) => {
+      redetectProgress = p;
+      const lbl = document.getElementById("bi-redetect-label");
+      if (lbl && p) {
+        lbl.textContent = p.running
+          ? T("minab_import_categorising", "Detecting countries… %1$d / %2$d", p.done, p.total)
+          : T("minab_redetect_done", "Updated %1$d / %2$d", p.updated || 0, p.total || 0);
+      } else if (!p?.running && p?.updated !== undefined) {
+        MinabToast(T("minab_redetect_done", "Updated %1$d of %2$d servers", p.updated, p.total));
+      }
+    });
+    B.on("toastKey", (p) => MinabToast(T(p?.key, p?.key)));
+    B.on("adminRequired", (p) => {
+      D.confirm({
+        title: T("win_relaunch_admin", "Run as Admin"),
+        message: T("win_admin_banner", "Administrator access is required to create the Wintun VPN adapter."),
+        positiveText: T("win_relaunch_admin", "Run as Admin"),
+        onConfirm: () => B.call("restartAsAdmin", { pendingArg: p?.uuid ? `--connect ${p.uuid}` : "" }),
+      });
+    });
+
+    await reloadState();
+    triggerUpdateCheck(false);
+
+    if (durationTimer) clearInterval(durationTimer);
+    durationTimer = setInterval(() => {
+      if (appState?.connection?.state === "connected") {
+        const dur = document.getElementById("hl-dur");
+        if (dur) dur.textContent = formatDuration(appState.connection.connectedSinceMs);
+      }
+    }, 1000);
+
+    const ok = !bootError && !!appState && !!document.getElementById("tab-home")?.innerHTML;
+    try { await B.call("smokeReady", { ok }); } catch {}
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

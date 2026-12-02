@@ -1,0 +1,123 @@
+using System.Text.Json;
+using MinabOpenVPN.Core;
+
+namespace MinabOpenVPN.Services;
+
+public sealed class UpdateService
+{
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private UpdateCheckResult? _cached;
+    private long _cachedAtMs;
+
+    public UpdateService()
+    {
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN/0.9.8.3");
+        _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    }
+
+    public async Task<UpdateCheckResult> CheckForUpdatesAsync(bool force = false)
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!force && _cached != null && now - _cachedAtMs < 24 * 60 * 60 * 1000L)
+            return _cached;
+
+        try
+        {
+            var url = $"https://api.github.com/repos/{AppConstants.RepoOwner}/{AppConstants.RepoName}/releases?per_page=8";
+            var json = await _http.GetStringAsync(url);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            {
+                return new UpdateCheckResult { Checked = true, UpdateAvailable = false };
+            }
+
+            JsonElement bestRelease = default;
+            int[] bestParts = ParseVersion(AppConstants.VersionName);
+            bool foundBest = false;
+
+            foreach (var rel in doc.RootElement.EnumerateArray())
+            {
+                if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
+                var tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+                var parts = ParseVersion(tag);
+                if (!foundBest || CompareVersions(parts, bestParts) > 0)
+                {
+                    bestRelease = rel;
+                    bestParts = parts;
+                    foundBest = true;
+                }
+            }
+
+            if (!foundBest)
+                return new UpdateCheckResult { Checked = true, UpdateAvailable = false };
+
+            var latestTag = bestRelease.TryGetProperty("tag_name", out var tg) ? tg.GetString() ?? "" : "";
+            var releaseUrl = bestRelease.TryGetProperty("html_url", out var hu) ? hu.GetString() ?? AppConstants.ReleasesUrl : AppConstants.ReleasesUrl;
+            var currentParts = ParseVersion(AppConstants.VersionName);
+            bool newer = CompareVersions(bestParts, currentParts) > 0;
+
+            string downloadUrl = releaseUrl;
+            string assetName = string.Empty;
+            if (bestRelease.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var a in assets.EnumerateArray())
+                {
+                    var name = a.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
+                    var dl = a.TryGetProperty("browser_download_url", out var adu) ? adu.GetString() ?? "" : "";
+                    if (name.Contains("Windows", StringComparison.OrdinalIgnoreCase) &&
+                        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        assetName = name;
+                        downloadUrl = dl;
+                        break;
+                    }
+                }
+            }
+
+            var res = new UpdateCheckResult
+            {
+                Checked = true,
+                UpdateAvailable = newer,
+                LatestTag = latestTag,
+                CurrentVersion = AppConstants.VersionName,
+                DownloadUrl = downloadUrl,
+                ReleaseUrl = releaseUrl,
+                AssetName = assetName
+            };
+            _cached = res;
+            _cachedAtMs = now;
+            return res;
+        }
+        catch
+        {
+            return new UpdateCheckResult
+            {
+                Checked = true,
+                Failed = true,
+                CurrentVersion = AppConstants.VersionName,
+                ReleaseUrl = AppConstants.ReleasesUrl
+            };
+        }
+    }
+
+    public static int[] ParseVersion(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new[] { 0 };
+        var clean = raw.Trim().TrimStart('v', 'V');
+        var dash = clean.IndexOf('-');
+        if (dash >= 0) clean = clean[..dash];
+        return clean.Split('.').Select(s => int.TryParse(s, out var n) ? n : 0).ToArray();
+    }
+
+    public static int CompareVersions(int[] a, int[] b)
+    {
+        int len = Math.Max(a.Length, b.Length);
+        for (int i = 0; i < len; i++)
+        {
+            int va = i < a.Length ? a[i] : 0;
+            int vb = i < b.Length ? b[i] : 0;
+            if (va != vb) return va.CompareTo(vb);
+        }
+        return 0;
+    }
+}

@@ -2,6 +2,9 @@
 
 All notable changes, newest first. Each GitHub release shows only its own version's notes.
 
+New in v0.9.8.3 — Windows x64 edition published alongside Android:
+- Added **Minab OpenVPN for Windows (`x64`)** (`windows/`): `.NET 8 + WebView2` desktop app paired with bundled `OpenVPN 2.6.23 + Wintun 0.14.1`. Matches Android's tabs, animated Power Orb, zero-lag row halos, Ping Test & Real Test (with smart clearing & muted-gray restore), Unique Multi-Group architecture, Smart Tools (`✨`), Dead Servers cleanup, Test History, zero-credential cross-platform Backup/Share ZIPs, live speed & usage graphs, DPAPI credential encryption, 141 vector flags, 9 languages, System Tray, and Floating Desktop Widget.
+
 New in v0.9.8.2 — smart test clearing with muted-gray cancel restore & full documentation overhaul:
 - Smart Pre-Test Clearing & Muted-Gray Restore: starting **Ping Test** or **Real Test** immediately clears prior badges for that test scope so old scores never mix with live results (`Ping Test` clears Ping while keeping Real intact; `Real Test` clears Real and also clears Ping whenever stage-1 ping runs). If cancelled or stopped early (after reaching target working servers), untouched servers restore their prior scores as **muted small gray pills** (`minab_badge_stale`, smaller `7.2sp` regular text, subdued opacity in Day & Night modes) so old data stays preserved yet visually unmistakable.
 - Fresh-First Sorting & Best-Server Ranking: live results from the current run always rank ahead of restored muted-gray badges across Home, Configs, and **Connect to best server**.

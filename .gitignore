@@ -31,3 +31,16 @@ idir
 
 test.local.conf
 .kotlin
+
+# Minab Windows build & bundled OpenVPN artifacts
+windows/bin/
+windows/obj/
+windows/dist/
+windows/openvpn-bin/
+windows/MinabOpenVPN.Tests/bin/
+windows/MinabOpenVPN.Tests/obj/
+windows/WebUI/assets/flags/
+windows/WebUI/assets/fonts/
+windows/WebUI/assets/i18n/
+windows/WebUI/assets/logo.png
+windows/Assets/minab.ico
