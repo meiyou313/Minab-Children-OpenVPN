@@ -149,11 +149,26 @@ class MinabTestProgressPanel(
         }
         statFoundLabelView.text = context.getString(R.string.minab_test_stat_working)
         val name = currentName?.takeIf { it.isNotBlank() } ?: "—"
+        detailView.setTextColor(ContextCompat.getColor(context, R.color.minab_text_secondary))
         detailView.text = if (totalSecondsLeft > 0) {
             context.getString(R.string.minab_test_real_detail_eta, name, totalSecondsLeft)
         } else {
             context.getString(R.string.minab_test_real_detail_current, name)
         }
+    }
+
+    /** Show clear waiting-for-Wi-Fi state inside the active Real Test panel without hiding Cancel. */
+    fun showWaitingForNetwork(done: Int, total: Int, working: Int, targetWorking: Int) {
+        showRealProgress(
+            done = done,
+            total = total,
+            working = working,
+            targetWorking = targetWorking,
+            currentName = null,
+            totalSecondsLeft = 0
+        )
+        detailView.setTextColor(ContextCompat.getColor(context, R.color.minab_busy))
+        detailView.text = context.getString(R.string.minab_real_waiting_network)
     }
 
     /** Automatically collapses the detailed panel into a sleek 1-line summary bar. */

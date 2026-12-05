@@ -135,6 +135,66 @@ public static partial class OvpnParser
         return $"{host}:{profile.PrimaryRemotePort}:{(profile.UseUdp ? "u" : "t")}";
     }
 
+    public static List<string> AllEndpointKeys(VpnProfile profile)
+    {
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddKey(string host, int port, bool useUdp)
+        {
+            var h = (host ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(h)) return;
+            var k = $"{h}:{port}:{(useUdp ? "u" : "t")}";
+            if (seen.Add(k)) keys.Add(k);
+        }
+
+        bool inBlock = false;
+        string globalProto = string.Empty;
+        var rawRemotes = new List<(string Host, int Port, string? Proto)>();
+        foreach (var rawLine in NormalizeNewlines(profile.RawOvpn).Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line) || line.StartsWith('#') || line.StartsWith(';'))
+                continue;
+            if (inBlock)
+            {
+                if (line.StartsWith("</", StringComparison.Ordinal))
+                    inBlock = false;
+                continue;
+            }
+            if (line.StartsWith('<') && InlineOpenTags.Any(t => line.Equals(t, StringComparison.OrdinalIgnoreCase)))
+            {
+                inBlock = true;
+                continue;
+            }
+            var tokens = TokenizeLine(line);
+            if (tokens.Count == 0) continue;
+            var cmd = tokens[0].ToLowerInvariant();
+            if (cmd == "proto" && tokens.Count >= 2)
+                globalProto = tokens[1].ToLowerInvariant();
+            else if (cmd == "remote" && tokens.Count >= 2)
+            {
+                int p = profile.PrimaryRemotePort > 0 ? profile.PrimaryRemotePort : 1194;
+                if (tokens.Count >= 3 && int.TryParse(tokens[2], out var parsedPort))
+                    p = parsedPort;
+                var rp = tokens.Count >= 4 ? tokens[3].ToLowerInvariant() : null;
+                rawRemotes.Add((tokens[1], p, rp));
+            }
+        }
+
+        foreach (var (host, port, rp) in rawRemotes)
+        {
+            bool udp = rp != null
+                ? !rp.StartsWith("tcp", StringComparison.Ordinal)
+                : (!string.IsNullOrEmpty(globalProto) ? !globalProto.StartsWith("tcp", StringComparison.Ordinal) : profile.UseUdp);
+            AddKey(host, port, udp);
+        }
+
+        if (keys.Count == 0)
+            AddKey(profile.PrimaryRemoteHost, profile.PrimaryRemotePort, profile.UseUdp);
+        return keys;
+    }
+
     /// <summary>
     /// Clean cross-platform .ovpn export compatible with desktop & mobile OpenVPN apps.
     /// NEVER embeds usernames or passwords.

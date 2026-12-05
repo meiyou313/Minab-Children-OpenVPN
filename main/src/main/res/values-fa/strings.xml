@@ -234,12 +234,12 @@
     <string name="minab_test_compact_real_done">ریل تست تمام شد · %1$d از %2$d سالم</string>
     <string name="minab_sort_title">مرتب‌سازی سرورها</string>
     <string name="minab_sort_best_badge">بهترین · پیشنهادی</string>
-    <string name="minab_sort_opt_real">نتیجه ریل تست</string>
+    <string name="minab_sort_opt_real">بهترین (ریل تست)</string>
     <string name="minab_sort_opt_ping">سرعت پینگ</string>
     <string name="minab_sort_opt_country">کشور / گروه</string>
     <string name="minab_sort_opt_name">نام (A–Z)</string>
     <string name="minab_sort_opt_lru">آخرین استفاده</string>
-    <string name="minab_sort_short_real">ریل تست</string>
+    <string name="minab_sort_short_real">بهترین</string>
     <string name="minab_sort_short_ping">پینگ</string>
     <string name="minab_sort_short_country">گروه</string>
     <string name="minab_sort_short_name">نام</string>
@@ -436,5 +436,15 @@
     <string name="minab_faq_v98_battery_body">در تب Settings گزینه توقف موقت هنگام خاموشی صفحه را چک کنید و از تنظیمات باتری اندروید، محدودیت باتری را برای Minab OpenVPN روی Unrestricted (بدون محدودیت) بگذارید.</string>
     <string name="minab_faq_v98_diagnostics_title">آیا گزارش کرش یا لاگ‌های عیب‌یابی خودکار جایی ارسال می‌شوند؟</string>
     <string name="minab_faq_v98_diagnostics_body">&lt;b&gt;خیر، به هیچ عنوان.&lt;/b&gt; برنامه هیچ تله‌متری یا ارسال خودکاری ندارد. از مسیر &lt;b&gt;Settings -&gt; راهنما و عیب‌یابی&lt;/b&gt; به &lt;b&gt;گزارش خطا و لاگ‌ها&lt;/b&gt; (و همینطور &lt;b&gt;لاگ OpenVPN&lt;/b&gt;) دسترسی دارید و می‌توانید در صورت نیاز فایل &lt;b&gt;.txt&lt;/b&gt; را دانلود یا در GitHub Issues ضمیمه کنید.</string>
+
+    <string name="save">ذخیره</string>
+    <string name="minab_saved_toast">ذخیره شد</string>
+    <string name="minab_history_hide_empty">مخفی‌کردن تست‌های بدون سرور سالم</string>
+    <string name="minab_history_all_hidden">همه %1$d تست ثبت‌شده بدون سرور سالم بوده‌اند. برای مشاهده، فیلتر بالا را خاموش کنید.</string>
+    <string name="minab_real_settings_all">همه</string>
+    <string name="minab_real_cancel_confirm_title">لغو ریل تست؟</string>
+    <string name="minab_real_cancel_confirm_msg">آیا مطمئن هستید می‌خواهید ریل تست در حال اجرا را متوقف کنید؟ نتایج تست‌شده تا این لحظه حفظ می‌شوند.</string>
+    <string name="minab_real_waiting_network">در انتظار بازگشت وای‌فای / اینترنت…</string>
+    <string name="minab_bulk_home_fab_desc">بازگشت به صفحه اصلی</string>
 
 </resources>

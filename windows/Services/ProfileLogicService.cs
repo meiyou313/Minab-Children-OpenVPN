@@ -1,6 +1,16 @@
+using System.Text.RegularExpressions;
 using MinabOpenVPN.Core;
 
 namespace MinabOpenVPN.Services;
+
+public sealed record CopyNameInfo(
+    string BaseLower,
+    string CleanBase,
+    bool HasExplicitCopySuffix,
+    bool HasNumericTailSuffix)
+{
+    public bool IsUnsuffixed => !HasExplicitCopySuffix && !HasNumericTailSuffix;
+}
 
 public sealed class SmartDedupPlan
 {
@@ -8,10 +18,129 @@ public sealed class SmartDedupPlan
     public List<VpnProfile> ToRemove { get; } = new();
     public Dictionary<string, List<string>> MergedGroupsByKeeper { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> ExtraFavoriteKeeperUuids { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<VpnProfile>> MergedMembersByKeeper { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
-public static class ProfileLogicService
+public sealed class NaturalStringComparer : IComparer<string?>
 {
+    public static readonly NaturalStringComparer Instance = new();
+
+    public int Compare(string? a, string? b)
+    {
+        var s1 = a ?? string.Empty;
+        var s2 = b ?? string.Empty;
+        int i1 = 0, i2 = 0, len1 = s1.Length, len2 = s2.Length;
+
+        while (i1 < len1 && i2 < len2)
+        {
+            char c1 = s1[i1], c2 = s2[i2];
+            bool d1 = c1 >= '0' && c1 <= '9';
+            bool d2 = c2 >= '0' && c2 <= '9';
+            if (d1 && d2)
+            {
+                int e1 = i1;
+                while (e1 < len1 && s1[e1] >= '0' && s1[e1] <= '9') e1++;
+                int e2 = i2;
+                while (e2 < len2 && s2[e2] >= '0' && s2[e2] <= '9') e2++;
+
+                int nz1 = i1;
+                while (nz1 < e1 && s1[nz1] == '0') nz1++;
+                int nz2 = i2;
+                while (nz2 < e2 && s2[nz2] == '0') nz2++;
+
+                int sig1 = e1 - nz1, sig2 = e2 - nz2;
+                if (sig1 != sig2) return sig1.CompareTo(sig2);
+
+                for (int k = 0; k < sig1; k++)
+                {
+                    int cmp = s1[nz1 + k].CompareTo(s2[nz2 + k]);
+                    if (cmp != 0) return cmp;
+                }
+
+                int raw1 = e1 - i1, raw2 = e2 - i2;
+                if (raw1 != raw2) return raw1.CompareTo(raw2);
+
+                i1 = e1;
+                i2 = e2;
+            }
+            else
+            {
+                char u1 = char.ToLowerInvariant(c1);
+                char u2 = char.ToLowerInvariant(c2);
+                if (u1 != u2) return u1.CompareTo(u2);
+                i1++;
+                i2++;
+            }
+        }
+        if (i1 < len1) return 1;
+        if (i2 < len2) return -1;
+        return string.CompareOrdinal(s1, s2);
+    }
+}
+
+public static partial class ProfileLogicService
+{
+    [GeneratedRegex(@"^(.*?)\s*\(\d{1,3}\)$")]
+    private static partial Regex CopyParensRegex();
+
+    [GeneratedRegex(@"^(.*?)\s*\[\d{1,3}\]$")]
+    private static partial Regex CopyBracketsRegex();
+
+    [GeneratedRegex(@"^(.*?)(?:\s+|_)copy(?:\s*\d{1,3})?$", RegexOptions.IgnoreCase)]
+    private static partial Regex CopyWordRegex();
+
+    [GeneratedRegex(@"^(.*\.(?:tcp|udp|ovpn|conf))[-_ ](\d{1,3})$", RegexOptions.IgnoreCase)]
+    private static partial Regex DotProtoSuffixRegex();
+
+    [GeneratedRegex(@"^(.+?)[-_]+$")]
+    private static partial Regex TrailingSepRegex();
+
+    [GeneratedRegex(@"^(.+?)[-_ ](\d{1,3})$")]
+    private static partial Regex NumericTailRegex();
+
+    public static CopyNameInfo ExtractCopyNameInfo(string? rawName)
+    {
+        var s = (rawName ?? string.Empty).Trim();
+        if (s.EndsWith(".ovpn", StringComparison.OrdinalIgnoreCase) ||
+            s.EndsWith(".conf", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s[..^5].Trim();
+        }
+        bool explicitCopy = false;
+        bool numericTail = false;
+
+        bool matched = true;
+        while (matched && s.Length > 0)
+        {
+            matched = false;
+            var m = TrailingSepRegex().Match(s);
+            if (m.Success) { s = m.Groups[1].Value.Trim(); explicitCopy = true; matched = true; continue; }
+            m = CopyParensRegex().Match(s);
+            if (m.Success) { s = m.Groups[1].Value.Trim(); explicitCopy = true; matched = true; continue; }
+            m = CopyBracketsRegex().Match(s);
+            if (m.Success) { s = m.Groups[1].Value.Trim(); explicitCopy = true; matched = true; continue; }
+            m = CopyWordRegex().Match(s);
+            if (m.Success) { s = m.Groups[1].Value.Trim(); explicitCopy = true; matched = true; continue; }
+            m = DotProtoSuffixRegex().Match(s);
+            if (m.Success) { s = m.Groups[1].Value.Trim(); explicitCopy = true; matched = true; }
+        }
+
+        if (!explicitCopy && s.Length > 0)
+        {
+            var m = NumericTailRegex().Match(s);
+            if (m.Success)
+            {
+                var head = m.Groups[1].Value.Trim();
+                if (!string.IsNullOrEmpty(head))
+                {
+                    s = head;
+                    numericTail = true;
+                }
+            }
+        }
+
+        return new CopyNameInfo(s.ToLowerInvariant(), s, explicitCopy, numericTail);
+    }
     // --- Health & Best Server Ranking (matching MinabVpnControl.kt) ---
 
     public static bool IsHealthy(VpnProfile p)
@@ -56,7 +185,7 @@ public static class ProfileLogicService
         var oldReal = candidates.Where(p => p.LastRealMs > 0 && staleReal.Contains(p.Uuid)).OrderBy(p => p.LastRealMs);
         var freshPing = candidates.Where(p => p.LastRealMs <= 0 && p.LastPingMs > 0 && !stalePing.Contains(p.Uuid)).OrderBy(p => p.LastPingMs);
         var oldPing = candidates.Where(p => p.LastRealMs <= 0 && p.LastPingMs > 0 && stalePing.Contains(p.Uuid)).OrderBy(p => p.LastPingMs);
-        var rest = candidates.Where(p => p.LastRealMs <= 0 && p.LastPingMs <= 0).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase);
+        var rest = candidates.Where(p => p.LastRealMs <= 0 && p.LastPingMs <= 0).OrderBy(p => p.Name, NaturalStringComparer.Instance);
         return freshReal.Concat(oldReal).Concat(freshPing).Concat(oldPing).Concat(rest).ToList();
     }
 
@@ -107,24 +236,24 @@ public static class ProfileLogicService
             AppConstants.SortPing => ordered
                 .ThenBy(pingTier)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortLru => ordered
                 .ThenByDescending(p => p.LastUsed)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortCountry => ordered
-                .ThenBy(p => NormaliseCategory(p.Category), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => NormaliseCategory(p.Category), NaturalStringComparer.Instance)
                 .ThenBy(realTier)
                 .ThenBy(p => p.LastRealMs > 0 ? p.LastRealMs : long.MaxValue)
                 .ThenBy(pingTier)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortName => ordered
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             _ => ordered // SortReal default
                 .ThenBy(realTier)
                 .ThenBy(p => p.LastRealMs > 0 ? p.LastRealMs : long.MaxValue)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance)
         };
     }
 
@@ -139,24 +268,24 @@ public static class ProfileLogicService
             AppConstants.SortPing => items
                 .OrderBy(pingTier)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortLru => items
                 .OrderByDescending(p => p.LastUsed)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortCountry => items
-                .OrderBy(p => NormaliseCategory(p.Category), StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => NormaliseCategory(p.Category), NaturalStringComparer.Instance)
                 .ThenBy(realTier)
                 .ThenBy(p => p.LastRealMs > 0 ? p.LastRealMs : long.MaxValue)
                 .ThenBy(pingTier)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance),
             AppConstants.SortName => items
-                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+                .OrderBy(p => p.Name, NaturalStringComparer.Instance),
             _ => items
                 .OrderBy(realTier)
                 .ThenBy(p => p.LastRealMs > 0 ? p.LastRealMs : long.MaxValue)
                 .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p.Name, NaturalStringComparer.Instance)
         };
     }
 
@@ -244,34 +373,99 @@ public static class ProfileLogicService
         string? connectedUuid)
     {
         var plan = new SmartDedupPlan();
-        var byEndpoint = new Dictionary<string, List<VpnProfile>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in profiles)
+        if (profiles.Count <= 1) return plan;
+
+        var parent = new int[profiles.Count];
+        for (int i = 0; i < parent.Length; i++) parent[i] = i;
+
+        int Find(int x)
         {
-            var key = OvpnParser.EndpointKey(p);
-            if (string.IsNullOrEmpty(key)) continue;
-            if (!byEndpoint.TryGetValue(key, out var list))
+            while (parent[x] != x)
             {
-                list = new List<VpnProfile>();
-                byEndpoint[key] = list;
+                parent[x] = parent[parent[x]];
+                x = parent[x];
             }
-            list.Add(p);
+            return x;
+        }
+        void Union(int a, int b)
+        {
+            int ra = Find(a), rb = Find(b);
+            if (ra != rb) parent[rb] = ra;
         }
 
-        foreach (var group in byEndpoint.Values)
+        var epOwner = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var nameInfos = new CopyNameInfo[profiles.Count];
+        var byBaseAndProto = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < profiles.Count; i++)
         {
-            if (group.Count <= 1) continue;
-            var sorted = group
-                .OrderByDescending(p => p.Uuid == connectedUuid)
-                .ThenByDescending(p => favorites.Contains(p.Uuid))
-                .ThenByDescending(p => p.Groups.Any(g => manualCategories.Contains(g)))
-                .ThenBy(p => p.LastRealMs > 0 ? p.LastRealMs : long.MaxValue)
-                .ThenBy(p => p.LastPingMs > 0 ? p.LastPingMs : long.MaxValue)
-                .ThenByDescending(p => p.LastUsed)
-                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            var p = profiles[i];
+            foreach (var ep in OvpnParser.AllEndpointKeys(p))
+            {
+                if (!epOwner.TryAdd(ep, i))
+                    Union(epOwner[ep], i);
+            }
+            var info = ExtractCopyNameInfo(p.Name);
+            nameInfos[i] = info;
+            if (!string.IsNullOrEmpty(info.BaseLower))
+            {
+                var nKey = $"{info.BaseLower}|{(p.UseUdp ? "u" : "t")}";
+                if (!byBaseAndProto.TryGetValue(nKey, out var idxs))
+                {
+                    idxs = new List<int>();
+                    byBaseAndProto[nKey] = idxs;
+                }
+                idxs.Add(i);
+            }
+        }
+
+        foreach (var idxs in byBaseAndProto.Values)
+        {
+            if (idxs.Count <= 1) continue;
+            bool hasUnsuffixed = idxs.Any(i => nameInfos[i].IsUnsuffixed);
+            int? anchor = hasUnsuffixed
+                ? idxs.First(i => nameInfos[i].IsUnsuffixed)
+                : idxs.Cast<int?>().FirstOrDefault(i => nameInfos[i!.Value].HasExplicitCopySuffix);
+            if (anchor.HasValue)
+            {
+                foreach (int idx in idxs)
+                {
+                    if (hasUnsuffixed || nameInfos[idx].HasExplicitCopySuffix)
+                        Union(anchor.Value, idx);
+                }
+            }
+        }
+
+        var clusters = new Dictionary<int, List<(int Index, VpnProfile Profile)>>();
+        for (int i = 0; i < profiles.Count; i++)
+        {
+            int root = Find(i);
+            if (!clusters.TryGetValue(root, out var list))
+            {
+                list = new List<(int, VpnProfile)>();
+                clusters[root] = list;
+            }
+            list.Add((i, profiles[i]));
+        }
+
+        foreach (var cluster in clusters.Values)
+        {
+            if (cluster.Count <= 1) continue;
+            var sorted = cluster
+                .OrderByDescending(x => x.Profile.Uuid == connectedUuid)
+                .ThenByDescending(x => favorites.Contains(x.Profile.Uuid))
+                .ThenByDescending(x => x.Profile.Groups.Any(g => manualCategories.Contains(g)))
+                .ThenBy(x => x.Profile.LastRealMs > 0 ? x.Profile.LastRealMs : long.MaxValue)
+                .ThenBy(x => x.Profile.LastPingMs > 0 ? x.Profile.LastPingMs : long.MaxValue)
+                .ThenByDescending(x => x.Profile.LastUsed)
+                .ThenBy(x => nameInfos[x.Index].IsUnsuffixed ? 0 : 1)
+                .ThenBy(x => x.Profile.Name, NaturalStringComparer.Instance)
                 .ToList();
 
-            var keeper = sorted[0];
+            var keeper = sorted[0].Profile;
             plan.Keepers.Add(keeper);
+            plan.MergedMembersByKeeper[keeper.Uuid] = sorted.Select(x => x.Profile).ToList();
+
             var combined = new List<string>();
             void AddUnique(IEnumerable<string> items)
             {
@@ -283,7 +477,7 @@ public static class ProfileLogicService
             AddUnique(keeper.Groups);
             for (int i = 1; i < sorted.Count; i++)
             {
-                var dup = sorted[i];
+                var dup = sorted[i].Profile;
                 plan.ToRemove.Add(dup);
                 AddUnique(dup.Groups);
                 if (favorites.Contains(dup.Uuid))
@@ -308,22 +502,28 @@ public static class ProfileLogicService
         var plan = PlanSmartDeduplication(allProfiles, favorites, manualSet, connectedUuid);
         if (plan.ToRemove.Count == 0) return 0;
 
-        var byEndpoint = allProfiles
-            .Where(p => !string.IsNullOrEmpty(OvpnParser.EndpointKey(p)))
-            .GroupBy(OvpnParser.EndpointKey, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-
         foreach (var keeper in plan.Keepers)
         {
             if (plan.MergedGroupsByKeeper.TryGetValue(keeper.Uuid, out var mergedGroups))
                 keeper.Groups = mergedGroups;
 
-            var key = OvpnParser.EndpointKey(keeper);
-            if (byEndpoint.TryGetValue(key, out var family))
+            var keeperInfo = ExtractCopyNameInfo(keeper.Name);
+            string? cleanerName = !keeperInfo.IsUnsuffixed && !string.IsNullOrEmpty(keeperInfo.CleanBase)
+                ? keeperInfo.CleanBase
+                : null;
+
+            if (plan.MergedMembersByKeeper.TryGetValue(keeper.Uuid, out var family))
             {
                 foreach (var dup in family)
                 {
                     if (ReferenceEquals(dup, keeper)) continue;
+                    var dupInfo = ExtractCopyNameInfo(dup.Name);
+                    if (!keeperInfo.IsUnsuffixed && dupInfo.IsUnsuffixed &&
+                        dupInfo.BaseLower.Equals(keeperInfo.BaseLower, StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(dup.Name))
+                    {
+                        cleanerName = dup.Name;
+                    }
                     if (string.IsNullOrEmpty(keeper.Username) && !string.IsNullOrEmpty(dup.Username))
                         keeper.Username = dup.Username;
                     if (string.IsNullOrEmpty(keeper.Password) && !string.IsNullOrEmpty(dup.Password))
@@ -342,6 +542,8 @@ public static class ProfileLogicService
                     }
                 }
             }
+            if (!string.IsNullOrWhiteSpace(cleanerName) && cleanerName != keeper.Name)
+                keeper.Name = cleanerName;
         }
 
         foreach (var uuid in plan.ExtraFavoriteKeeperUuids)
@@ -384,7 +586,7 @@ public static class ProfileLogicService
         return outList
             .OrderByDescending(x => x.Item2.TotalTests)
             .ThenByDescending(x => x.Item2.FailedNetworks.Count)
-            .ThenBy(x => x.Item1.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Item1.Name, NaturalStringComparer.Instance)
             .ToList();
     }
 

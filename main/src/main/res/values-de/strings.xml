@@ -59,7 +59,7 @@
     <string name="minab_real_settings_url">Test-Ziel-URL</string>
     <string name="minab_sort_title">Server sortieren</string>
     <string name="minab_sort_best_badge">BESTE · EMPFOHLEN</string>
-    <string name="minab_sort_short_real">Realtest</string>
+    <string name="minab_sort_short_real">Beste</string>
     <string name="minab_sort_short_ping">Ping</string>
     <string name="minab_sort_short_country">Gruppe</string>
     <string name="minab_sort_short_name">A–Z</string>

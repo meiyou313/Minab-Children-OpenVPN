@@ -23,6 +23,12 @@ public abstract class OpenVpnPreferencesFragment extends PreferenceFragmentCompa
 	protected abstract void loadSettings();
 	protected abstract void saveSettings();
 
+	public void flushChanges() {
+		if (getView() != null) {
+			saveSettings();
+		}
+	}
+
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);

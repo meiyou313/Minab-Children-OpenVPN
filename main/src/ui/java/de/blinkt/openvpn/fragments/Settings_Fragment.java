@@ -32,4 +32,10 @@ public abstract class Settings_Fragment extends Fragment {
     }
 
     protected abstract void savePreferences();
+
+    public void flushChanges() {
+        if (getView() != null) {
+            savePreferences();
+        }
+    }
 }

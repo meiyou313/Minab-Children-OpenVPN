@@ -972,7 +972,12 @@ public sealed class WebBridge
         if (p.TryGetProperty("realTestWaitSeconds", out var rtw))
             s.RealTestWaitSeconds = Math.Clamp(rtw.GetInt32(), RealTestSettingsDefaults.MinWaitSeconds, RealTestSettingsDefaults.MaxWaitSeconds);
         if (p.TryGetProperty("realTestMaxServers", out var rtm))
-            s.RealTestMaxServers = Math.Clamp(rtm.GetInt32(), RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
+        {
+            var val = rtm.GetInt32();
+            s.RealTestMaxServers = val <= RealTestSettingsDefaults.AllServers
+                ? RealTestSettingsDefaults.AllServers
+                : Math.Clamp(val, RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
+        }
         if (p.TryGetProperty("realTestUnpinged", out var rtu))
             s.RealTestUnpinged = rtu.GetBoolean();
         if (p.TryGetProperty("realTestUrl", out var rtuUrl))

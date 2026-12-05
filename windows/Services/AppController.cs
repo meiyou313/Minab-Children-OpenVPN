@@ -17,6 +17,8 @@ public sealed class AppController : IDisposable
     private readonly HashSet<string> _failoverTriedUuids = new(StringComparer.OrdinalIgnoreCase);
     private string _pausedOnSleepUuid = string.Empty;
     private string _lastConnectError = string.Empty;
+    private long _connectedAtTickMs;
+    private string _connectedPhysicalNetSig = string.Empty;
 
     public StorageService Storage { get; }
     public DiagnosticsService Diag { get; }
@@ -123,6 +125,8 @@ public sealed class AppController : IDisposable
             _failoverAttempts = 0;
             _failoverTriedUuids.Clear();
             _lastConnectError = string.Empty;
+            _connectedAtTickMs = Environment.TickCount64;
+            _connectedPhysicalNetSig = CapturePhysicalNetworkSignature();
             var active = FindProfile(Vpn.ActiveProfileUuid);
             if (active != null)
             {
@@ -135,6 +139,8 @@ public sealed class AppController : IDisposable
         else if (Vpn.State == VpnConnectState.Disconnected)
         {
             ConnectedLivePingMs = null;
+            _connectedAtTickMs = 0;
+            _connectedPhysicalNetSig = string.Empty;
             _ = RefreshPublicIpAsync();
         }
 
@@ -194,15 +200,104 @@ public sealed class AppController : IDisposable
     private long _lastNetEventMs;
     private void OnNetworkAddressChanged(object? sender, EventArgs e)
     {
-        if (!Settings.NetChangeReconnect || Vpn.State != VpnConnectState.Connected) return;
+        if (!Settings.NetChangeReconnect || Vpn.State != VpnConnectState.Connected || Tester.IsRunning) return;
         var now = Environment.TickCount64;
+        // Ignore Wintun/OpenVPN virtual interface churn right after tunnel comes up
+        if (_connectedAtTickMs > 0 && now - _connectedAtTickMs < 15000) return;
         if (now - _lastNetEventMs < 5000) return;
+
+        var curSig = CapturePhysicalNetworkSignature();
+        if (string.IsNullOrEmpty(curSig)) return;
+        if (!string.IsNullOrEmpty(_connectedPhysicalNetSig) &&
+            curSig.Equals(_connectedPhysicalNetSig, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _lastNetEventMs = now;
+        _connectedPhysicalNetSig = curSig;
         var active = FindProfile(Vpn.ActiveProfileUuid);
         if (active != null && !Tester.IsRunning)
         {
             Diag.Breadcrumb("NET_CHANGE reconnect");
             _ = Vpn.ConnectAsync(active);
+        }
+    }
+
+    public static bool IsVirtualVpnAdapter(NetworkInterfaceType type, string? name, string? description)
+    {
+        if (type == NetworkInterfaceType.Loopback || type == NetworkInterfaceType.Tunnel)
+            return true;
+        var combined = $"{name} {description}".ToLowerInvariant();
+        return combined.Contains("wintun") ||
+               combined.Contains("tap-windows") ||
+               combined.Contains("tap0901") ||
+               combined.Contains("openvpn") ||
+               combined.Contains("wireguard") ||
+               combined.Contains("vethernet") ||
+               combined.Contains("hyper-v") ||
+               combined.Contains("wsl") ||
+               combined.Contains("vmware") ||
+               combined.Contains("virtualbox");
+    }
+
+    public static bool IsVirtualVpnInterface(NetworkInterface nic) =>
+        IsVirtualVpnAdapter(nic.NetworkInterfaceType, nic.Name, nic.Description);
+
+    public static bool IsPhysicalNetworkUp()
+    {
+        try
+        {
+            if (!NetworkInterface.GetIsNetworkAvailable()) return false;
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (IsVirtualVpnInterface(nic)) continue;
+                var props = nic.GetIPProperties();
+                bool hasIp = props.UnicastAddresses.Any(u =>
+                    u.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                    !System.Net.IPAddress.IsLoopback(u.Address) &&
+                    !u.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal));
+                if (hasIp) return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    public static string CapturePhysicalNetworkSignature()
+    {
+        try
+        {
+            var parts = new List<string>();
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (IsVirtualVpnInterface(nic)) continue;
+                var props = nic.GetIPProperties();
+                var ips = props.UnicastAddresses
+                    .Where(u => u.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                                !System.Net.IPAddress.IsLoopback(u.Address) &&
+                                !u.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                    .Select(u => u.Address.ToString())
+                    .OrderBy(x => x, StringComparer.Ordinal)
+                    .ToList();
+                if (ips.Count == 0) continue;
+                var gws = props.GatewayAddresses
+                    .Where(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    .Select(g => g.Address.ToString())
+                    .OrderBy(x => x, StringComparer.Ordinal);
+                parts.Add($"{nic.Id}:{string.Join(",", ips)}>{string.Join(",", gws)}");
+            }
+            parts.Sort(StringComparer.Ordinal);
+            return string.Join("|", parts);
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 

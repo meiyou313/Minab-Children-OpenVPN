@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net.NetworkInformation;
 using System.Text;
 using MinabOpenVPN.Core;
 using MinabOpenVPN.Services;
@@ -252,5 +253,138 @@ public sealed class UnitTests
         {
             try { Directory.Delete(tmp, true); } catch { }
         }
+    }
+
+    [Fact]
+    public void NaturalSort_OrdersNumericSuffixesCorrectly()
+    {
+        var input = new[]
+        {
+            "us-free-135.protonvpn.tcp",
+            "us-free-4.protonvpn.tcp",
+            "us-free-1.protonvpn.tcp",
+            "us-free-137.protonvpn.tcp",
+            "us-free-2.protonvpn.tcp",
+            "us-free-51.protonvpn.tcp"
+        };
+
+        var sorted = input.OrderBy(s => s, NaturalStringComparer.Instance).ToArray();
+
+        Assert.Equal(new[]
+        {
+            "us-free-1.protonvpn.tcp",
+            "us-free-2.protonvpn.tcp",
+            "us-free-4.protonvpn.tcp",
+            "us-free-51.protonvpn.tcp",
+            "us-free-135.protonvpn.tcp",
+            "us-free-137.protonvpn.tcp"
+        }, sorted);
+    }
+
+    [Fact]
+    public void SmartDedup_MergesCopySuffixesAndMultiRemote_WithoutFalsePositives()
+    {
+        // 1) Plain + "-1" copy suffix merge, cleaning keeper name and keeping groups/favorites
+        var pOrig = new VpnProfile
+        {
+            Uuid = "la1", Name = "La losangelos", PrimaryRemoteHost = "198.51.100.1", PrimaryRemotePort = 443,
+            UseUdp = false, Groups = new List<string> { "United States" }, LastRealMs = 1500
+        };
+        var pCopy = new VpnProfile
+        {
+            Uuid = "la2", Name = "La losangelos-1", PrimaryRemoteHost = "198.51.100.2", PrimaryRemotePort = 443,
+            UseUdp = false, Groups = new List<string> { "Favorites" }
+        };
+
+        // 2) Dot-proto numeric copy suffix (.tcp-1)
+        var pProto1 = new VpnProfile
+        {
+            Uuid = "us4", Name = "us-free-4.protonvpn.tcp", PrimaryRemoteHost = "198.51.100.3", PrimaryRemotePort = 443,
+            UseUdp = false
+        };
+        var pProto2 = new VpnProfile
+        {
+            Uuid = "us4_1", Name = "us-free-4.protonvpn.tcp-1", PrimaryRemoteHost = "198.51.100.4", PrimaryRemotePort = 443,
+            UseUdp = false, LastRealMs = 900
+        };
+
+        // 3) Multi-remote overlap
+        var pMultiA = new VpnProfile
+        {
+            Uuid = "ma", Name = "Multi-Alpha", PrimaryRemoteHost = "203.0.113.1", PrimaryRemotePort = 443,
+            UseUdp = false,
+            RawOvpn = "client\ndev tun\nproto tcp\nremote 203.0.113.1 443\nremote 203.0.113.2 443\n"
+        };
+        var pMultiB = new VpnProfile
+        {
+            Uuid = "mb", Name = "Multi-Beta", PrimaryRemoteHost = "203.0.113.2", PrimaryRemotePort = 443,
+            UseUdp = false,
+            RawOvpn = "client\ndev tun\nproto tcp\nremote 203.0.113.2 443\n"
+        };
+
+        // 4) Distinct numbered servers with different IPs and no plain "Germany" must NOT merge
+        var pDe1 = new VpnProfile
+        {
+            Uuid = "de1", Name = "Germany-1", PrimaryRemoteHost = "198.51.100.10", PrimaryRemotePort = 443,
+            UseUdp = false
+        };
+        var pDe2 = new VpnProfile
+        {
+            Uuid = "de2", Name = "Germany-2", PrimaryRemoteHost = "198.51.100.11", PrimaryRemotePort = 443,
+            UseUdp = false
+        };
+
+        var all = new List<VpnProfile> { pOrig, pCopy, pProto1, pProto2, pMultiA, pMultiB, pDe1, pDe2 };
+        var favs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "la2" };
+        var cats = new CategoryState();
+        var stale = new StaleState();
+        var stats = new Dictionary<string, ServerStat>();
+
+        int removed = ProfileLogicService.ExecuteSmartDeduplication(all, favs, cats, stale, stats, null);
+
+        Assert.Equal(3, removed);
+        Assert.Equal(5, all.Count);
+
+        var laKeeper = Assert.Single(all.Where(p => p.Name == "La losangelos"));
+        Assert.Contains("Favorites", laKeeper.Groups);
+        Assert.Contains("United States", laKeeper.Groups);
+        Assert.Contains(laKeeper.Uuid, favs);
+
+        Assert.Single(all.Where(p => p.Name == "us-free-4.protonvpn.tcp"));
+        Assert.Single(all.Where(p => p.Uuid is "ma" or "mb"));
+        Assert.Contains(all, p => p.Uuid == "de1");
+        Assert.Contains(all, p => p.Uuid == "de2");
+    }
+
+    [Fact]
+    public void RealTestSettings_SupportsAllAndAbove30()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "minab-settings-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new StorageService(tmp);
+            storage.SaveSettings(new AppSettings { RealTestMaxServers = RealTestSettingsDefaults.AllServers });
+            var loadedAll = storage.LoadSettings();
+            Assert.Equal(0, loadedAll.RealTestMaxServers);
+
+            storage.SaveSettings(new AppSettings { RealTestMaxServers = 50 });
+            var loaded50 = storage.LoadSettings();
+            Assert.Equal(50, loaded50.RealTestMaxServers);
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void VirtualVpnAdapterFilter_ExcludesWintunAndOpenVpn()
+    {
+        Assert.True(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Unknown, "OpenVPN Wintun", "Wintun Userspace Tunnel"));
+        Assert.True(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Ethernet, "Local Area Connection", "TAP-Windows Adapter V9"));
+        Assert.True(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Tunnel, "Tunnel", "Tunnel"));
+        Assert.True(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Loopback, "Loopback", "Loopback"));
+        Assert.False(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Wireless80211, "Wi-Fi", "Intel(R) Wi-Fi 6 AX201"));
+        Assert.False(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Ethernet, "Ethernet", "Realtek PCIe GbE Family Controller"));
     }
 }

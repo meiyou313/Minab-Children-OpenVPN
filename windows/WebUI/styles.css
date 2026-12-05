@@ -554,6 +554,32 @@ input, textarea, pre, code {
   font-weight: 700;
   font-size: 12px;
 }
+.stepper-val.clickable {
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.stepper-val.clickable:hover {
+  background: var(--stat-bg);
+}
+.all-chip-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border);
+  background: var(--stat-bg);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.all-chip-btn.active {
+  background: var(--indigo-tint);
+  color: var(--indigo);
+  border-color: var(--indigo);
+}
 .url-chip-btn {
   background: var(--indigo-tint);
   color: var(--indigo-dark);
@@ -1115,6 +1141,137 @@ html[data-theme="dark"] .theme-opt.active { color: #C7D2FE; }
   max-width: 640px;
   width: 100%;
   margin: 0 auto;
+}
+.overlay-body.with-fab {
+  padding-bottom: 88px;
+}
+
+.group-highlight-card {
+  border-color: rgba(91, 91, 214, 0.55);
+  background: linear-gradient(180deg, rgba(91, 91, 214, 0.08) 0%, var(--surface) 100%);
+}
+.group-highlight-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--indigo-dark);
+  margin-bottom: 8px;
+}
+
+/* Modern Custom Dropdown Menu */
+.minab-select-wrap {
+  position: relative;
+  margin-bottom: 8px;
+}
+.minab-select-trigger {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(91, 91, 214, 0.38);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.minab-select-trigger:hover,
+.minab-select-trigger.open {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 3px rgba(91, 91, 214, 0.14);
+}
+.minab-select-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: start;
+}
+.minab-select-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.minab-select-chevron {
+  font-size: 10px;
+  color: var(--indigo);
+  transition: transform 0.15s;
+}
+.minab-select-trigger.open .minab-select-chevron {
+  transform: rotate(180deg);
+}
+.minab-select-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  inset-inline: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 5px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+  z-index: 75;
+}
+.minab-select-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: start;
+}
+.minab-select-item:hover {
+  background: var(--indigo-tint);
+}
+.minab-select-item.selected {
+  background: var(--indigo-tint);
+  color: var(--indigo-dark);
+  font-weight: 700;
+}
+
+/* Floating Home FAB inside Overlays */
+.floating-home-fab {
+  position: fixed;
+  inset-inline-end: 20px;
+  bottom: 20px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid #6ee7b7;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(13, 179, 124, 0.38);
+  z-index: 55;
+  transition: transform 0.14s, box-shadow 0.14s;
+}
+.floating-home-fab:hover {
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 12px 26px rgba(13, 179, 124, 0.48);
+}
+.floating-home-fab:active {
+  transform: scale(0.96);
 }
 
 .modal-backdrop {

@@ -540,7 +540,7 @@
          "Create group" sits first in the list, "All" is the
          default (auto-detect the country from the config). -->
     <string name="minab_import_create_group">Create group…</string>
-    <string name="minab_import_category_all">All</string>
+    <string name="minab_import_category_all">Auto-detect country by IP</string>
     <string name="minab_rename_category">Rename category</string>
     <string name="minab_delete_category">Delete category</string>
     <string name="minab_assign_category">Assign category</string>
@@ -895,12 +895,12 @@
     <string name="minab_test_compact_real_done">Real test done · %1$d of %2$d working</string>
     <string name="minab_sort_title">Sort servers</string>
     <string name="minab_sort_best_badge">BEST · RECOMMENDED</string>
-    <string name="minab_sort_opt_real">Real Test Speed</string>
+    <string name="minab_sort_opt_real">Best (Real Test)</string>
     <string name="minab_sort_opt_ping">Ping Speed</string>
     <string name="minab_sort_opt_country">Country / Group</string>
     <string name="minab_sort_opt_name">Name (A–Z)</string>
     <string name="minab_sort_opt_lru">Recently Used</string>
-    <string name="minab_sort_short_real">Real</string>
+    <string name="minab_sort_short_real">Best</string>
     <string name="minab_sort_short_ping">Ping</string>
     <string name="minab_sort_short_country">Group</string>
     <string name="minab_sort_short_name">A–Z</string>
@@ -1097,5 +1097,15 @@
     <string name="minab_faq_v98_battery_body">In Settings -&gt; Connection, check whether \"Pause VPN when screen is off\" is enabled. Also exclude Minab OpenVPN from Android battery optimization (Unrestricted battery usage in system app info) and enable \"Seamless Tunnel\" / Persistent Tun in Settings if supported by your device.</string>
     <string name="minab_faq_v98_diagnostics_title">Do Crash Reports or Debug Logs upload anything automatically?</string>
     <string name="minab_faq_v98_diagnostics_body">&lt;b&gt;No — zero telemetry.&lt;/b&gt; All crash traces, app breadcrumbs, and OpenVPN engine logs remain strictly on your device. Open &lt;b&gt;Settings -&gt; Help &amp; Diagnostics -&gt; Diagnostics &amp; Debug Logs&lt;/b&gt; (where the OpenVPN Connection Log also lives) to view logs locally, download or share a &lt;b&gt;.txt&lt;/b&gt; file, or report bugs on GitHub Issues.</string>
+
+    <string name="save">Save</string>
+    <string name="minab_saved_toast">Saved</string>
+    <string name="minab_history_hide_empty">Hide runs with 0 working</string>
+    <string name="minab_history_all_hidden">All %1$d saved run(s) had 0 working servers. Turn off the filter above to view them.</string>
+    <string name="minab_real_settings_all">All</string>
+    <string name="minab_real_cancel_confirm_title">Cancel Real Test?</string>
+    <string name="minab_real_cancel_confirm_msg">Stop the running Real Test? Results already tested will be kept.</string>
+    <string name="minab_real_waiting_network">Waiting for Wi-Fi / Internet…</string>
+    <string name="minab_bulk_home_fab_desc">Back to Home</string>
 
 </resources>

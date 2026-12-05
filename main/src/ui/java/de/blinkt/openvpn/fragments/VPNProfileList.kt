@@ -678,8 +678,18 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
             if (testPanelRoot != null) {
                 testProgressPanel = MinabTestProgressPanel(requireContext(), testPanelRoot) {
                     if (realTestActive) {
-                        cancelRealTest()
-                        Toast.makeText(requireContext(), R.string.minab_real_cancelled, Toast.LENGTH_SHORT).show()
+                        MinabDialogs.showConfirm(
+                            context = requireContext(),
+                            title = getString(R.string.minab_real_cancel_confirm_title),
+                            message = getString(R.string.minab_real_cancel_confirm_msg),
+                            positiveText = getString(R.string.minab_test_cancel_btn),
+                            isDanger = true
+                        ) {
+                            if (realTestActive) {
+                                cancelRealTest()
+                                Toast.makeText(requireContext(), R.string.minab_real_cancelled, Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     } else if (pingTester != null) {
                         cancelPingTest()
                         Toast.makeText(requireContext(), R.string.minab_ping_cancelled, Toast.LENGTH_SHORT).show()
@@ -2369,6 +2379,21 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
                 override fun onConnectRequested(profile: VpnProfile) {
                     if (!isAdded || runId != realTestRunId) return
                     startVPN(profile)
+                }
+
+                override fun onWaitingForNetwork(waiting: Boolean) {
+                    if (!isAdded || runId != realTestRunId) return
+                    if (waiting) {
+                        stopRealCountdown()
+                        testProgressPanel?.showWaitingForNetwork(
+                            done = realDoneCount,
+                            total = realTotalCount,
+                            working = realWorkingCount,
+                            targetWorking = realTargetWorking
+                        )
+                    } else {
+                        updateRealStatus()
+                    }
                 }
             }
         )

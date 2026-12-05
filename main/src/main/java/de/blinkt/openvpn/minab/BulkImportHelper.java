@@ -21,13 +21,18 @@ import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import de.blinkt.openvpn.VpnProfile;
 import de.blinkt.openvpn.core.ConfigParser;
+import de.blinkt.openvpn.core.Connection;
 import de.blinkt.openvpn.core.ProfileManager;
 
 public final class BulkImportHelper {
@@ -200,32 +205,144 @@ public final class BulkImportHelper {
         return result;
     }
 
-    /** True when an identical endpoint (host + port + protocol) already exists. */
+    /** True when an identical endpoint (host + port + protocol) or copy-suffixed sibling already exists. */
     public static boolean isDuplicate(Context context, VpnProfile candidate) {
         return findDuplicate(context, candidate) != null;
+    }
+
+    public static final class CopyNameInfo {
+        public final String baseLower;
+        public final String cleanBase;
+        public final boolean hasExplicitCopySuffix;
+        public final boolean hasNumericTailSuffix;
+
+        public CopyNameInfo(String baseLower, String cleanBase, boolean hasExplicitCopySuffix, boolean hasNumericTailSuffix) {
+            this.baseLower = baseLower;
+            this.cleanBase = cleanBase;
+            this.hasExplicitCopySuffix = hasExplicitCopySuffix;
+            this.hasNumericTailSuffix = hasNumericTailSuffix;
+        }
+
+        public boolean isUnsuffixed() {
+            return !hasExplicitCopySuffix && !hasNumericTailSuffix;
+        }
+    }
+
+    private static final Pattern PAT_COPY_PARENS = Pattern.compile("^(.*?)\\s*\\(\\d{1,3}\\)$");
+    private static final Pattern PAT_COPY_BRACKETS = Pattern.compile("^(.*?)\\s*\\[\\d{1,3}\\]$");
+    private static final Pattern PAT_COPY_WORD = Pattern.compile("^(.*?)(?:\\s+|_)copy(?:\\s*\\d{1,3})?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_DOT_PROTO_SUFFIX = Pattern.compile("^(.*\\.(?:tcp|udp|ovpn|conf))[-_ ](\\d{1,3})$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_TRAILING_SEP = Pattern.compile("^(.+?)[-_]+$");
+    private static final Pattern PAT_NUMERIC_TAIL = Pattern.compile("^(.+?)[-_ ](\\d{1,3})$");
+
+    /** Extract normalized base name and whether an auto-copy suffix (e.g. "-1", "(2)", ".tcp-1") was present. */
+    public static CopyNameInfo extractCopyNameInfo(String rawName) {
+        String s = rawName == null ? "" : rawName.trim();
+        if (s.toLowerCase(Locale.US).endsWith(".ovpn") || s.toLowerCase(Locale.US).endsWith(".conf")) {
+            s = s.substring(0, s.length() - 5).trim();
+        }
+        boolean explicitCopy = false;
+        boolean numericTail = false;
+
+        boolean matched = true;
+        while (matched && !s.isEmpty()) {
+            matched = false;
+            Matcher m = PAT_TRAILING_SEP.matcher(s);
+            if (m.matches()) {
+                s = m.group(1).trim();
+                explicitCopy = true;
+                matched = true;
+                continue;
+            }
+            m = PAT_COPY_PARENS.matcher(s);
+            if (m.matches()) {
+                s = m.group(1).trim();
+                explicitCopy = true;
+                matched = true;
+                continue;
+            }
+            m = PAT_COPY_BRACKETS.matcher(s);
+            if (m.matches()) {
+                s = m.group(1).trim();
+                explicitCopy = true;
+                matched = true;
+                continue;
+            }
+            m = PAT_COPY_WORD.matcher(s);
+            if (m.matches()) {
+                s = m.group(1).trim();
+                explicitCopy = true;
+                matched = true;
+                continue;
+            }
+            m = PAT_DOT_PROTO_SUFFIX.matcher(s);
+            if (m.matches()) {
+                s = m.group(1).trim();
+                explicitCopy = true;
+                matched = true;
+            }
+        }
+
+        if (!explicitCopy && !s.isEmpty()) {
+            Matcher m = PAT_NUMERIC_TAIL.matcher(s);
+            if (m.matches()) {
+                String head = m.group(1).trim();
+                if (!head.isEmpty()) {
+                    s = head;
+                    numericTail = true;
+                }
+            }
+        }
+
+        return new CopyNameInfo(s.toLowerCase(Locale.US), s, explicitCopy, numericTail);
+    }
+
+    /** Collect every remote endpoint key ("host:port:u/t") across all connections in a profile. */
+    public static Set<String> allEndpointKeys(VpnProfile profile) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (profile == null) return keys;
+        if (profile.mConnections != null) {
+            for (Connection c : profile.mConnections) {
+                if (c == null || TextUtils.isEmpty(c.mServerName)) continue;
+                String h = c.mServerName.trim().toLowerCase(Locale.US);
+                int port = 1194;
+                try {
+                    port = Integer.parseInt(c.mServerPort);
+                } catch (Exception ignored) {
+                }
+                keys.add(h + ":" + port + ":" + (c.mUseUdp ? "u" : "t"));
+            }
+        }
+        if (keys.isEmpty()) {
+            String host = profile.getPrimaryRemoteHost();
+            if (!TextUtils.isEmpty(host)) {
+                keys.add(host.trim().toLowerCase(Locale.US) + ":" + profile.getPrimaryRemotePort() + ":" + (profile.mUseUdp ? "u" : "t"));
+            }
+        }
+        return keys;
     }
 
     public static VpnProfile findDuplicate(Context context, VpnProfile candidate) {
         if (candidate == null) return null;
         ProfileManager pm = ProfileManager.getInstance(context);
-        String host = candidate.getPrimaryRemoteHost();
-        String normHost = host == null ? "" : host.trim().toLowerCase(Locale.US);
-        int port = candidate.getPrimaryRemotePort();
-        boolean udp = candidate.mUseUdp;
+        Set<String> candKeys = allEndpointKeys(candidate);
+        CopyNameInfo candInfo = extractCopyNameInfo(candidate.mName);
+
         for (VpnProfile existing : pm.getProfiles()) {
             if (existing == candidate) continue;
-            String exHost = existing.getPrimaryRemoteHost();
-            String normExHost = exHost == null ? "" : exHost.trim().toLowerCase(Locale.US);
-            if (!normHost.isEmpty()) {
-                if (normHost.equals(normExHost)
-                        && existing.getPrimaryRemotePort() == port
-                        && existing.mUseUdp == udp) {
+            Set<String> exKeys = allEndpointKeys(existing);
+            for (String k : candKeys) {
+                if (exKeys.contains(k)) return existing;
+            }
+            if (existing.mUseUdp == candidate.mUseUdp && !candInfo.baseLower.isEmpty()) {
+                CopyNameInfo exInfo = extractCopyNameInfo(existing.mName);
+                if (candInfo.baseLower.equals(exInfo.baseLower)
+                        && (candInfo.hasExplicitCopySuffix
+                        || exInfo.hasExplicitCopySuffix
+                        || !candInfo.hasNumericTailSuffix
+                        || !exInfo.hasNumericTailSuffix)) {
                     return existing;
                 }
-            } else if (TextUtils.equals(existing.mName, candidate.mName)
-                    && existing.getPrimaryRemotePort() == port
-                    && existing.mUseUdp == udp) {
-                return existing;
             }
         }
         return null;

@@ -59,6 +59,21 @@
             android:orientation="horizontal" />
     </HorizontalScrollView>
 
+    <CheckBox
+        android:id="@+id/minab_history_hide_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:buttonTint="@color/minab_teal"
+        android:checked="true"
+        android:fontFamily="@font/vazirmatn"
+        android:minHeight="0dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:text="@string/minab_history_hide_empty"
+        android:textColor="@color/minab_text_secondary"
+        android:textSize="11.5sp" />
+
     <TextView
         android:id="@+id/minab_history_empty"
         android:layout_width="match_parent"

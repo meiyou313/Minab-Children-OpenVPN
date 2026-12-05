@@ -14,6 +14,7 @@ public sealed class RealTestProgress
     public string CurrentName { get; init; } = string.Empty;
     public string Detail { get; init; } = string.Empty;
     public bool Running { get; init; }
+    public bool WaitingForNetwork { get; init; }
 }
 
 public sealed class RealTestService
@@ -206,7 +207,9 @@ public sealed class RealTestService
 
         var settings = _storage.LoadSettings();
         int waitSeconds = settings.RealTestWaitSeconds;
-        int targetWorking = Math.Min(targets.Count, settings.RealTestMaxServers);
+        int targetWorking = settings.RealTestMaxServers <= RealTestSettingsDefaults.AllServers
+            ? RealTestSettingsDefaults.AllServers
+            : Math.Min(targets.Count, settings.RealTestMaxServers);
         string testUrl = settings.RealTestUrl;
         bool testUnpinged = settings.RealTestUnpinged;
 
@@ -244,6 +247,9 @@ public sealed class RealTestService
 
         try
         {
+            if (!await WaitForPhysicalNetworkAsync(cts.Token, 0, targets.Count, 0, targetWorking))
+                return;
+
             // Stage 1: Optional parallel Ping ranking
             if (runPingPhase)
             {
@@ -315,7 +321,9 @@ public sealed class RealTestService
 
             for (int i = 0; i < candidates.Count && !cts.IsCancellationRequested; i++)
             {
-                if (workingCount >= targetWorking) break;
+                if (targetWorking > 0 && workingCount >= targetWorking) break;
+                if (!await WaitForPhysicalNetworkAsync(cts.Token, realDone, candidateTotal, workingCount, targetWorking))
+                    break;
                 var p = candidates[i];
                 AddTestingUuid(p.Uuid);
 
@@ -380,6 +388,14 @@ public sealed class RealTestService
 
                 if (cts.IsCancellationRequested) break;
 
+                if (!ok && !AppController.IsPhysicalNetworkUp())
+                {
+                    if (!await WaitForPhysicalNetworkAsync(cts.Token, realDone, candidateTotal, workingCount, targetWorking))
+                        break;
+                    i--;
+                    continue;
+                }
+
                 if (!ok)
                 {
                     p.LastRealMs = -1;
@@ -439,6 +455,42 @@ public sealed class RealTestService
                 Detail = cancelled ? "Real test cancelled" : $"Real test done · {workingCount} of {realDone} working"
             });
         }
+    }
+
+    private async Task<bool> WaitForPhysicalNetworkAsync(
+        CancellationToken ct,
+        int done,
+        int total,
+        int working,
+        int targetWorking)
+    {
+        if (AppController.IsPhysicalNetworkUp()) return true;
+        ProgressChanged?.Invoke(new RealTestProgress
+        {
+            Mode = "real",
+            Running = true,
+            WaitingForNetwork = true,
+            Done = done,
+            Total = total,
+            Working = working,
+            TargetWorking = targetWorking,
+            Detail = "Waiting for Wi-Fi / Internet…"
+        });
+
+        while (!AppController.IsPhysicalNetworkUp())
+        {
+            if (ct.IsCancellationRequested) return false;
+            try { await Task.Delay(1000, ct); }
+            catch (OperationCanceledException) { return false; }
+        }
+
+        try { await Task.Delay(1500, ct); }
+        catch (OperationCanceledException) { return false; }
+
+        if (ct.IsCancellationRequested) return false;
+        if (!AppController.IsPhysicalNetworkUp())
+            return await WaitForPhysicalNetworkAsync(ct, done, total, working, targetWorking);
+        return true;
     }
 
     private static bool ShouldRunPingPhase(IReadOnlyList<VpnProfile> profiles, bool testUnpinged)

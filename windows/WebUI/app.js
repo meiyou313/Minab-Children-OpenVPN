@@ -116,6 +116,10 @@
     try { return new URL(url).host; } catch { return url; }
   }
 
+  function naturalCompare(a, b) {
+    return String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
+  }
+
   // --- Shared Filtering & Fresh-First Sorting (100% Parity with ProfileLogicService) ---
   function filterAndSort(catKey, search, isFavoritesFirst) {
     if (!appState) return [];
@@ -157,17 +161,17 @@
         const am = a.lastPingMs > 0 ? a.lastPingMs : 1e12;
         const bm = b.lastPingMs > 0 ? b.lastPingMs : 1e12;
         if (am !== bm) return am - bm;
-        return a.name.localeCompare(b.name);
+        return naturalCompare(a.name, b.name);
       }
       if (sortMode === 3) {
         if (b.lastUsed !== a.lastUsed) return b.lastUsed - a.lastUsed;
-        return a.name.localeCompare(b.name);
+        return naturalCompare(a.name, b.name);
       }
       if (sortMode === 4) {
-        const dc = (a.category || "").localeCompare(b.category || "");
+        const dc = naturalCompare(a.category || "", b.category || "");
         if (dc !== 0) return dc;
       }
-      if (sortMode === 0) return a.name.localeCompare(b.name);
+      if (sortMode === 0) return naturalCompare(a.name, b.name);
 
       const rt = realTier(a) - realTier(b);
       if (rt !== 0) return rt;
@@ -177,7 +181,7 @@
       const ap = a.lastPingMs > 0 ? a.lastPingMs : 1e12;
       const bp = b.lastPingMs > 0 ? b.lastPingMs : 1e12;
       if (ap !== bp) return ap - bp;
-      return a.name.localeCompare(b.name);
+      return naturalCompare(a.name, b.name);
     });
   }
 
@@ -239,8 +243,9 @@
           </div>
           <div class="stepper-ctrl">
             <button class="stepper-btn" id="${prefix}-max-minus">−</button>
-            <span class="stepper-val">${s.realTestMaxServers ?? 10}</span>
+            <span class="stepper-val clickable" id="${prefix}-max-val" title="Click to enter number">${(s.realTestMaxServers ?? 10) <= 0 ? E(T("minab_real_settings_all", "All")) : (s.realTestMaxServers ?? 10)}</span>
             <button class="stepper-btn" id="${prefix}-max-plus">+</button>
+            <button class="all-chip-btn ${(s.realTestMaxServers ?? 10) <= 0 ? "active" : ""}" id="${prefix}-max-all">${E(T("minab_real_settings_all", "All"))}</button>
           </div>
         </div>
         <div class="stepper-row">
@@ -282,9 +287,11 @@
       : tp.mode === "real_ping"
       ? T("minab_test_panel_real_ping_title", "Real test · Ping phase")
       : T("minab_test_panel_real_title", "Real test in progress");
-    const foundVal = tp.mode === "real" ? `${tp.working}/${tp.targetWorking || "?"}` : String(tp.working || 0);
+    const foundVal = tp.mode === "real" ? (tp.targetWorking > 0 ? `${tp.working}/${tp.targetWorking}` : String(tp.working || 0)) : String(tp.working || 0);
     const foundLbl = tp.mode === "real" ? T("minab_test_stat_working", "Working") : T("minab_test_stat_responded", "Responded");
-    const detailText = tp.mode === "real" && tp.currentName
+    const detailText = tp.waitingForNetwork
+      ? `📡 ${T("minab_real_waiting_network", "Waiting for Wi-Fi / Internet…")}`
+      : tp.mode === "real" && tp.currentName
       ? (tp.etaSeconds > 0
           ? T("minab_test_real_detail_eta", "Testing: %1$s · ~%2$ds left", tp.currentName, tp.etaSeconds)
           : T("minab_test_real_detail_current", "Testing: %1$s", tp.currentName))
@@ -308,7 +315,7 @@
           <div class="test-stat-box"><div class="test-stat-num" style="color:var(--connected);">${foundVal}</div><div class="test-stat-lbl">${E(foundLbl)}</div></div>
         </div>
         <div class="test-foot">
-          <span class="test-detail">${E(detailText)}</span>
+          <span class="test-detail" style="${tp.waitingForNetwork ? "color:var(--busy);font-weight:700;" : ""}">${E(detailText)}</span>
           <button class="btn-cancel-test" id="tp-cancel">${E(T("minab_test_cancel_btn", "Cancel test"))}</button>
         </div>
       </div>`;
@@ -393,8 +400,33 @@
       savePatch({ realTestWaitSeconds: 20, realTestMaxServers: 10, realTestUnpinged: false, realTestUrl: "https://api.telegram.org/" });
     document.getElementById(`${prefix}-wait-minus`).onclick = () => savePatch({ realTestWaitSeconds: Math.max(5, s.realTestWaitSeconds - 1) });
     document.getElementById(`${prefix}-wait-plus`).onclick = () => savePatch({ realTestWaitSeconds: Math.min(45, s.realTestWaitSeconds + 1) });
-    document.getElementById(`${prefix}-max-minus`).onclick = () => savePatch({ realTestMaxServers: Math.max(3, s.realTestMaxServers - 1) });
-    document.getElementById(`${prefix}-max-plus`).onclick = () => savePatch({ realTestMaxServers: Math.min(30, s.realTestMaxServers + 1) });
+    document.getElementById(`${prefix}-max-minus`).onclick = () => {
+      const cur = s.realTestMaxServers ?? 10;
+      const next = cur <= 0 ? 100 : cur > 30 ? Math.max(30, cur - 5) : Math.max(1, cur - 1);
+      savePatch({ realTestMaxServers: next });
+    };
+    document.getElementById(`${prefix}-max-plus`).onclick = () => {
+      const cur = s.realTestMaxServers ?? 10;
+      const next = cur <= 0 ? 10 : cur >= 100 ? 0 : cur >= 30 ? Math.min(100, cur + 5) : cur + 1;
+      savePatch({ realTestMaxServers: next });
+    };
+    document.getElementById(`${prefix}-max-all`).onclick = () => {
+      const cur = s.realTestMaxServers ?? 10;
+      savePatch({ realTestMaxServers: cur <= 0 ? 10 : 0 });
+    };
+    document.getElementById(`${prefix}-max-val`).onclick = () => {
+      const cur = s.realTestMaxServers ?? 10;
+      D.prompt({
+        title: T("minab_real_settings_max", "Healthy servers to find"),
+        subtitle: `1–100 (0 = ${T("minab_real_settings_all", "All")})`,
+        initialValue: String(cur),
+        onSubmit: (raw) => {
+          const parsed = Number.parseInt(raw, 10);
+          if (Number.isNaN(parsed)) return;
+          savePatch({ realTestMaxServers: parsed <= 0 ? 0 : Math.min(100, Math.max(1, parsed)) });
+        },
+      });
+    };
     document.getElementById(`${prefix}-unpinged-row`).onclick = () => savePatch({ realTestUnpinged: !s.realTestUnpinged });
     document.getElementById(`${prefix}-url-btn`).onclick = () => {
       const opts = [
@@ -424,7 +456,21 @@
     const dismiss = document.getElementById("tp-dismiss");
     if (dismiss) dismiss.onclick = () => { testPanel.dismissed = true; renderActiveTab(); };
     const cancel = document.getElementById("tp-cancel");
-    if (cancel) cancel.onclick = () => B.call("cancelTest");
+    if (cancel) {
+      cancel.onclick = () => {
+        if (testPanel && (testPanel.mode === "real" || testPanel.mode === "real_ping")) {
+          D.confirm({
+            title: T("minab_real_cancel_confirm_title", "Cancel Real Test?"),
+            message: T("minab_real_cancel_confirm_msg", "Stop the running Real Test? Results already tested will be kept."),
+            positiveText: T("minab_test_cancel_btn", "Cancel test"),
+            danger: true,
+            onConfirm: () => B.call("cancelTest"),
+          });
+        } else {
+          B.call("cancelTest");
+        }
+      };
+    }
   }
 
   function sortLabelShort(mode) {
@@ -432,7 +478,7 @@
     if (mode === 4) return T("minab_sort_short_country", "Group");
     if (mode === 0) return T("minab_sort_short_name", "A–Z");
     if (mode === 3) return T("minab_sort_short_lru", "Recent");
-    return T("minab_sort_short_real", "Real");
+    return T("minab_sort_short_real", "Best");
   }
 
   // --- HOME TAB ---
@@ -1256,7 +1302,14 @@
     let urlInput = "";
     let sharedUser = "";
     let sharedPass = "";
-    const cats = (appState?.categories || []).map((c) => c.name).filter((c) => c !== "Uncategorized");
+    let onDocClick = null;
+    let onDocKey = null;
+    const cats = (appState?.categories || []).filter((c) => c.name !== "Uncategorized");
+
+    const cleanupDropdownListeners = () => {
+      if (onDocClick) { document.removeEventListener("click", onDocClick); onDocClick = null; }
+      if (onDocKey) { document.removeEventListener("keydown", onDocKey); onDocKey = null; }
+    };
 
     const renderRedetectSlot = () => {
       const slot = document.getElementById("bi-redetect-slot");
@@ -1276,25 +1329,35 @@
       if (skipBtn) skipBtn.onclick = () => B.call("cancelRedetectIp").catch(() => {});
     };
 
-    const closeBulkOverlay = () => {
+    const closeBulkOverlay = (goHome = false) => {
+      cleanupDropdownListeners();
       activeDiagOverlayTab = null;
       redetectRenderFn = null;
       host.classList.add("hidden");
+      if (goHome) switchTab("home");
     };
 
     const draw = () => {
+      cleanupDropdownListeners();
       activeDiagOverlayTab = null;
       redetectRenderFn = renderRedetectSlot;
       host.classList.remove("hidden");
       const adminHint = appState?.isAdmin
         ? `<div style="font-size:10px;color:var(--busy);margin-top:4px;">${E(T("win_drop_admin_hint", "Running as Admin: Explorer drag-drop may be blocked by Windows — click here or pick files below."))}</div>`
         : "";
+      const groupOptions = [
+        { value: "__auto__", label: T("minab_import_category_all", "Auto-detect country by IP"), flag: "globe" },
+        { value: "__new__", label: `+ ${T("minab_import_create_group", "Create new group…")}`, icon: "✨" },
+        ...cats.map((c) => ({ value: c.name, label: c.name, flag: c.flag })),
+      ];
+      const activeOpt = groupOptions.find((o) => o.value === targetGroup) || groupOptions[0];
+
       host.innerHTML = `
         <div class="overlay-head">
           <span style="font-weight:700;font-size:15px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
           <button class="btn-icon" id="ov-close">✕</button>
         </div>
-        <div class="overlay-body">
+        <div class="overlay-body with-fab">
           ${lastSummary ? `
             <div class="card" style="border-color:var(--connected);background:var(--connected-bg);">
               <div style="font-weight:700;color:var(--connected);">✓ ${E(T("minab_bulk_done_title", "Configs added successfully"))}</div>
@@ -1306,7 +1369,7 @@
 
           <div class="card">
             <div class="drop-zone" id="bi-drop">
-              <div>${E(T("win_drop_hint", "Drag & drop .ovpn / .zip files here"))}</div>
+              <div>${E(T("win_drop_hint", "Drag & drop .ovpn / .zip files here, or click to select"))}</div>
               ${adminHint}
             </div>
             <div class="action-row" style="margin-bottom:0;">
@@ -1315,13 +1378,32 @@
             </div>
           </div>
 
-          <div class="card">
-            <div class="settings-card-title">${E(T("minab_bulk_step_group", "Group & country detection"))}</div>
-            <select class="input-box" id="bi-group-sel" style="margin-bottom:8px;">
-              <option value="__auto__" ${targetGroup === "__auto__" ? "selected" : ""}>${E(T("minab_import_category_all", "Auto-detect country by IP"))}</option>
-              <option value="__new__">+ ${E(T("minab_import_create_group", "Create new group…"))}</option>
-              ${cats.map((c) => `<option value="${E(c)}" ${targetGroup === c ? "selected" : ""}>${E(c)}</option>`).join("")}
-            </select>
+          <div class="card group-highlight-card">
+            <div class="group-highlight-head">
+              <span>📁</span>
+              <span>${E(T("minab_import_category", "Group for imported profiles"))}</span>
+            </div>
+            <div class="minab-select-wrap" id="bi-group-wrap">
+              <button type="button" class="minab-select-trigger" id="bi-group-trigger">
+                <span class="minab-select-label">
+                  ${activeOpt.flag ? `<img class="chip-flag" src="assets/flags/${E(activeOpt.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
+                  ${activeOpt.icon ? `<span>${activeOpt.icon}</span>` : ""}
+                  <span>${E(activeOpt.label)}</span>
+                </span>
+                <span class="minab-select-chevron">▾</span>
+              </button>
+              <div class="minab-select-menu hidden" id="bi-group-menu">
+                ${groupOptions.map((o) => `
+                  <button type="button" class="minab-select-item ${o.value === targetGroup ? "selected" : ""}" data-gval="${E(o.value)}">
+                    <span class="minab-select-label">
+                      ${o.flag ? `<img class="chip-flag" src="assets/flags/${E(o.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
+                      ${o.icon ? `<span>${o.icon}</span>` : ""}
+                      <span>${E(o.label)}</span>
+                    </span>
+                    <span>${o.value === targetGroup ? "✓" : ""}</span>
+                  </button>`).join("")}
+              </div>
+            </div>
             <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
               <input type="checkbox" id="bi-skip-cb" ${skipIp ? "checked" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
               <span>${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</span>
@@ -1330,11 +1412,11 @@
 
           <div class="card">
             <div class="settings-card-title">${E(T("minab_bulk_step_more", "Link import & backup"))}</div>
-            <div style="display:flex;gap:6px;margin-bottom:8px;">
-              <input class="input-box" id="bi-url-inp" value="${E(urlInput)}" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" />
-              <button class="btn btn-outline btn-sm" id="bi-fetch-url">${E(T("minab_fetch_url", "Fetch"))}</button>
+            <input class="input-box" id="bi-url-inp" value="${E(urlInput)}" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" style="margin-bottom:8px;" />
+            <div class="action-row" style="margin-bottom:0;">
+              <button class="btn btn-outline btn-sm" id="bi-fetch-url">🌐 ${E(T("minab_fetch_url", "Fetch"))}</button>
+              <button class="btn btn-outline btn-sm" id="bi-restore-btn">📦 ${E(T("minab_restore_backup", "Restore backup"))}</button>
             </div>
-            <button class="btn btn-outline btn-sm" id="bi-restore-btn" style="width:100%;">📦 ${E(T("minab_restore_backup", "Restore backup"))}</button>
           </div>
 
           <div class="card">
@@ -1344,28 +1426,70 @@
             <input class="input-box" id="bi-pass" value="${E(sharedPass)}" type="password" placeholder="${E(T("minab_password", "Password"))}" />
           </div>
         </div>
+        <button type="button" class="floating-home-fab" id="bi-home-fab" title="${E(T("minab_bulk_home_fab_desc", "Back to Home"))}">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+            <path d="M12 3.2L3.5 10.4c-.5.4-.2 1.2.5 1.2h1.5v7.9c0 .8.7 1.5 1.5 1.5h3.2v-5.5c0-.6.5-1 1-1h1.6c.5 0 1 .4 1 1V21H17c.8 0 1.5-.7 1.5-1.5v-7.9H20c.7 0 1-.8.5-1.2L12 3.2z"></path>
+          </svg>
+        </button>
       `;
 
       renderRedetectSlot();
-      document.getElementById("ov-close").onclick = closeBulkOverlay;
+      document.getElementById("ov-close").onclick = () => closeBulkOverlay(false);
+      document.getElementById("bi-home-fab").onclick = () => closeBulkOverlay(true);
       const doneBtn = document.getElementById("bi-done-home");
-      if (doneBtn) doneBtn.onclick = closeBulkOverlay;
+      if (doneBtn) doneBtn.onclick = () => closeBulkOverlay(true);
 
       document.getElementById("bi-url-inp").oninput = (e) => { urlInput = e.target.value; };
       document.getElementById("bi-user").oninput = (e) => { sharedUser = e.target.value; };
       document.getElementById("bi-pass").oninput = (e) => { sharedPass = e.target.value; };
 
-      document.getElementById("bi-group-sel").onchange = (e) => {
-        if (e.target.value === "__new__") {
-          D.prompt({
-            title: T("minab_new_group", "New group"),
-            onSubmit: (g) => {
-              if (g) { cats.unshift(g); targetGroup = g; } else targetGroup = "__auto__";
-              draw();
-            },
-          });
-        } else targetGroup = e.target.value;
+      const wrap = document.getElementById("bi-group-wrap");
+      const trig = document.getElementById("bi-group-trigger");
+      const menu = document.getElementById("bi-group-menu");
+      const closeMenu = () => {
+        menu?.classList.add("hidden");
+        trig?.classList.remove("open");
       };
+      trig.onclick = (e) => {
+        e.stopPropagation();
+        const isOpen = menu.classList.contains("hidden");
+        menu.classList.toggle("hidden", !isOpen);
+        trig.classList.toggle("open", isOpen);
+      };
+      menu.querySelectorAll("[data-gval]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const val = btn.getAttribute("data-gval");
+          closeMenu();
+          if (val === "__new__") {
+            D.prompt({
+              title: T("minab_new_group", "New group"),
+              onSubmit: (g) => {
+                if (g) {
+                  if (!cats.some((c) => c.name.toLowerCase() === g.toLowerCase()))
+                    cats.unshift({ name: g, flag: "globe" });
+                  targetGroup = g;
+                } else {
+                  targetGroup = "__auto__";
+                }
+                draw();
+              },
+            });
+          } else {
+            targetGroup = val;
+            draw();
+          }
+        };
+      });
+      onDocClick = (e) => {
+        if (wrap && !wrap.contains(e.target)) closeMenu();
+      };
+      onDocKey = (e) => {
+        if (e.key === "Escape") closeMenu();
+      };
+      document.addEventListener("click", onDocClick);
+      document.addEventListener("keydown", onDocKey);
+
       document.getElementById("bi-skip-cb").onchange = (e) => { skipIp = e.target.checked; };
 
       const handleImportRes = async (res) => {
@@ -1610,8 +1734,11 @@
     host.classList.remove("hidden");
     host.innerHTML = `
       <div class="overlay-head">
-        <span style="font-weight:700;font-size:15px;">${E(d.name)}</span>
-        <button class="btn-icon" id="ov-close">✕</button>
+        <span style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${E(d.name)}</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="btn btn-primary btn-sm" id="ed-save-top">💾 ${E(T("save", "Save"))}</button>
+          <button class="btn-icon" id="ov-close">✕</button>
+        </div>
       </div>
       <div class="overlay-body">
         <div class="card">
@@ -1641,7 +1768,7 @@
         MinabToast(err?.message || String(err));
       }
     };
-    document.getElementById("ed-save").onclick = async () => {
+    const saveProfileEdit = async () => {
       await B.call("updateProfileDetails", {
         uuid,
         name: document.getElementById("ed-name").value.trim(),
@@ -1650,9 +1777,11 @@
         rawOvpn: document.getElementById("ed-raw").value,
       });
       host.classList.add("hidden");
-      MinabToast("Saved");
+      MinabToast(T("minab_saved_toast", "Saved"));
       reloadState();
     };
+    document.getElementById("ed-save").onclick = saveProfileEdit;
+    document.getElementById("ed-save-top").onclick = saveProfileEdit;
   }
 
   // --- NAVIGATION & BOOT ---
@@ -1752,8 +1881,29 @@
     for (const tab of ["home", "configs", "graph", "settings", "about"]) {
       switchTab(tab);
     }
+    switchTab("home");
+    const sortBtnTxt = document.getElementById("home-sort-btn")?.textContent || "";
+    const expectedSort = T("minab_sort_short_real", "Best");
+    if (!sortBtnTxt.includes(expectedSort)) return { ok: false, detail: `sort_label_mismatch_${sortBtnTxt}` };
 
     openBulkImportOverlay();
+    const biHost = document.getElementById("overlay-host");
+    if (biHost.querySelector("select")) return { ok: false, detail: "native_select_still_present" };
+    const fetchBtn = document.getElementById("bi-fetch-url");
+    const grpTrig = document.getElementById("bi-group-trigger");
+    const grpMenu = document.getElementById("bi-group-menu");
+    const homeFab = document.getElementById("bi-home-fab");
+    if (!fetchBtn || !grpTrig || !grpMenu || !homeFab || typeof homeFab.onclick !== "function") {
+      return { ok: false, detail: "bulk_ui_elements_missing" };
+    }
+    if (fetchBtn.scrollWidth > fetchBtn.clientWidth + 2) {
+      return { ok: false, detail: `fetch_btn_clipped_${fetchBtn.scrollWidth}_${fetchBtn.clientWidth}` };
+    }
+    grpTrig.click();
+    if (grpMenu.classList.contains("hidden")) return { ok: false, detail: "custom_dropdown_failed_open" };
+    document.body.click();
+    if (!grpMenu.classList.contains("hidden")) return { ok: false, detail: "custom_dropdown_failed_close" };
+
     const handlersOk =
       typeof document.getElementById("bi-pick-ovpn")?.onclick === "function" &&
       typeof document.getElementById("bi-pick-zip")?.onclick === "function" &&
@@ -1780,6 +1930,11 @@
 
     const pickRes = await B.call("pickAndImportFiles", { isZip: false });
     if (pickRes?.cancelled !== true) return { ok: false, detail: `pick_dialog_unexpected_${JSON.stringify(pickRes)}` };
+
+    await D.showTestHistory(() => {}, () => {});
+    const histHide = document.getElementById("hist-hide-zero");
+    if (!histHide || !histHide.checked) return { ok: false, detail: "history_hide_zero_default_off" };
+    D.closeModal();
 
     openFaqOverlay();
     const faqOk =

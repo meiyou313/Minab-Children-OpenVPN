@@ -69,7 +69,7 @@
     <string name="minab_real_settings_url">测试目标网址</string>
     <string name="minab_sort_title">服务器排序</string>
     <string name="minab_sort_best_badge">最佳 · 推荐</string>
-    <string name="minab_sort_short_real">真实</string>
+    <string name="minab_sort_short_real">最佳</string>
     <string name="minab_sort_short_ping">延迟</string>
     <string name="minab_sort_short_country">分组</string>
     <string name="minab_sort_short_name">名称</string>

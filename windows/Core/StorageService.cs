@@ -132,8 +132,9 @@ public sealed class StorageService
         var s = ReadJson("settings.json", () => new AppSettings());
         s.RealTestWaitSeconds = Math.Clamp(s.RealTestWaitSeconds,
             RealTestSettingsDefaults.MinWaitSeconds, RealTestSettingsDefaults.MaxWaitSeconds);
-        s.RealTestMaxServers = Math.Clamp(s.RealTestMaxServers,
-            RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
+        s.RealTestMaxServers = s.RealTestMaxServers <= RealTestSettingsDefaults.AllServers
+            ? RealTestSettingsDefaults.AllServers
+            : Math.Clamp(s.RealTestMaxServers, RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
         if (string.IsNullOrWhiteSpace(s.RealTestUrl) ||
             (!s.RealTestUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
              !s.RealTestUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))

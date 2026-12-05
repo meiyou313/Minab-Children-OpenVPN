@@ -36,10 +36,11 @@ public final class MinabRealTestSettings {
     public static final int MIN_WAIT_SECONDS = 5;
     public static final int MAX_WAIT_SECONDS = 45;
 
-    /** Recommended number of healthy servers to find before stopping. */
+    /** Recommended number of healthy servers to find before stopping (0 = test All candidates). */
+    public static final int ALL_SERVERS = 0;
     public static final int RECOMMENDED_MAX_SERVERS = 10;
-    public static final int MIN_MAX_SERVERS = 3;
-    public static final int MAX_MAX_SERVERS = 30;
+    public static final int MIN_MAX_SERVERS = 1;
+    public static final int MAX_MAX_SERVERS = 100;
 
     /** Recommended: also test servers that did not answer ping. */
     public static final boolean RECOMMENDED_TEST_UNPINGED = false;
@@ -109,9 +110,14 @@ public final class MinabRealTestSettings {
 
     public static int getMaxServers(Context context) {
         int v = prefs(context).getInt(KEY_MAX_SERVERS, RECOMMENDED_MAX_SERVERS);
+        if (v <= ALL_SERVERS) return ALL_SERVERS;
         if (v < MIN_MAX_SERVERS) return MIN_MAX_SERVERS;
         if (v > MAX_MAX_SERVERS) return MAX_MAX_SERVERS;
         return v;
+    }
+
+    public static boolean isAllServers(int maxServers) {
+        return maxServers <= ALL_SERVERS;
     }
 
     public static boolean getTestUnpinged(Context context) {
@@ -161,8 +167,12 @@ public final class MinabRealTestSettings {
                             boolean testUnpinged) {
         if (waitSeconds < MIN_WAIT_SECONDS) waitSeconds = MIN_WAIT_SECONDS;
         if (waitSeconds > MAX_WAIT_SECONDS) waitSeconds = MAX_WAIT_SECONDS;
-        if (maxServers < MIN_MAX_SERVERS) maxServers = MIN_MAX_SERVERS;
-        if (maxServers > MAX_MAX_SERVERS) maxServers = MAX_MAX_SERVERS;
+        if (maxServers <= ALL_SERVERS) {
+            maxServers = ALL_SERVERS;
+        } else {
+            if (maxServers < MIN_MAX_SERVERS) maxServers = MIN_MAX_SERVERS;
+            if (maxServers > MAX_MAX_SERVERS) maxServers = MAX_MAX_SERVERS;
+        }
         prefs(context).edit()
                 .putInt(KEY_WAIT_SECONDS, waitSeconds)
                 .putInt(KEY_MAX_SERVERS, maxServers)

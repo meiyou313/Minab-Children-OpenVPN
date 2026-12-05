@@ -464,9 +464,13 @@ public static class BackupService
         IEnumerable<VpnProfile> existingProfiles,
         bool skipDuplicates = true)
     {
+        var existingList = existingProfiles.ToList();
         var existingEndpoints = new HashSet<string>(
-            existingProfiles.Select(OvpnParser.EndpointKey).Where(k => !string.IsNullOrEmpty(k)),
+            existingList.SelectMany(OvpnParser.AllEndpointKeys),
             StringComparer.OrdinalIgnoreCase);
+        var existingByBaseProto = existingList
+            .GroupBy(p => $"{ProfileLogicService.ExtractCopyNameInfo(p.Name).BaseLower}|{(p.UseUdp ? "u" : "t")}", StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(x => ProfileLogicService.ExtractCopyNameInfo(x.Name)).ToList(), StringComparer.OrdinalIgnoreCase);
 
         var parsed = new List<VpnProfile>();
         int skipped = 0;
@@ -476,13 +480,35 @@ public static class BackupService
         {
             if (!OvpnParser.IsValidOvpn(content)) { failed++; return; }
             var prof = OvpnParser.ParseOvpn(content, name);
-            var ep = OvpnParser.EndpointKey(prof);
-            if (skipDuplicates && !string.IsNullOrEmpty(ep) && existingEndpoints.Contains(ep))
+            var eps = OvpnParser.AllEndpointKeys(prof);
+            var cInfo = ProfileLogicService.ExtractCopyNameInfo(prof.Name);
+            var nKey = $"{cInfo.BaseLower}|{(prof.UseUdp ? "u" : "t")}";
+
+            if (skipDuplicates)
             {
-                skipped++;
-                return;
+                if (eps.Any(ep => existingEndpoints.Contains(ep)))
+                {
+                    skipped++;
+                    return;
+                }
+                if (!string.IsNullOrEmpty(cInfo.BaseLower) &&
+                    existingByBaseProto.TryGetValue(nKey, out var siblings) &&
+                    siblings.Any(ex => cInfo.HasExplicitCopySuffix || ex.HasExplicitCopySuffix || !cInfo.HasNumericTailSuffix || !ex.HasNumericTailSuffix))
+                {
+                    skipped++;
+                    return;
+                }
             }
-            if (!string.IsNullOrEmpty(ep)) existingEndpoints.Add(ep);
+            foreach (var ep in eps) existingEndpoints.Add(ep);
+            if (!string.IsNullOrEmpty(cInfo.BaseLower))
+            {
+                if (!existingByBaseProto.TryGetValue(nKey, out var sib))
+                {
+                    sib = new List<CopyNameInfo>();
+                    existingByBaseProto[nKey] = sib;
+                }
+                sib.Add(cInfo);
+            }
             parsed.Add(prof);
         }
 

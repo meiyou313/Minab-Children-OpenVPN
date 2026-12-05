@@ -2,6 +2,16 @@
 
 All notable changes, newest first. Each GitHub release shows only its own version's notes.
 
+New in v0.9.8.4 — UX refinements, smart deduplication, natural sorting, Real Test resilience & Windows stability:
+- **Explicit Save button in Server Edit:** Added a visible Save action in the Android Edit Config toolbar (`VPNPreferences`) and at the top of the Windows Edit Config header (`Edit Config` overlay), flushing all pending changes cleanly.
+- **Natural Numeric Sorting (`A–Z`):** Server names now sort numerically chunk-by-chunk (`1 < 2 < 4 < 51 < 135 < 137` instead of lexicographical `1 -> 135 -> 137 -> 4`) across both Android and Windows.
+- **Smart Multi-Remote & Auto-Copy Deduplication:** Upgraded duplicate detection on import and Smart Tools (`Remove duplicates`) to match across *all* `remote` endpoints as well as auto-copy suffixes (`-1`, `(2)`, `.tcp-1`, trailing `-`), preserving groups, favorites, credentials, and test scores while cleaning the keeper's name to the unsuffixed base—and keeping distinct numbered servers (e.g., `Germany-1` vs `Germany-2` with different IPs) untouched.
+- **Fixed Windows Rapid Disconnect/Reconnect Loop:** Filtered Wintun/OpenVPN virtual interface churn out of `NetworkAddressChanged` (checking physical adapter IP/gateway signatures plus a 15 s post-connect grace window) and deduplicated OpenVPN management state transitions so Windows stays connected cleanly.
+- **Test History Filter:** Added a persisted *"Hide runs with 0 working"* toggle (ON by default) in Test History on both Android and Windows.
+- **Best Sort Label & Flexible Healthy Server Limit:** Renamed the Real Test sort label from `Real` to `Best` (`بهترین`), and expanded *"Healthy servers to find"* beyond 30 (up to 100 plus direct input) with an **`All`** (`0`) option to test every candidate server.
+- **Real Test Cancel Confirmation & Wi-Fi Pause/Resume:** Added a confirmation prompt before cancelling an active Real Test, and added underlying non-VPN connectivity monitoring that pauses Real Test with *"Waiting for Wi-Fi / Internet…"* when offline and automatically resumes and retries the interrupted server once connectivity returns.
+- **Bulk Import Polish (Android & Windows):** Added a floating circular emerald Home button pinned cleanly while scrolling, highlighted the Target Group card with an explicit *"Auto-detect country by IP"* label, replaced the legacy Windows native `<select>` with a modern custom rounded dropdown, and fixed the *"Download & import"* button overflow on Windows.
+
 New in v0.9.8.3 — Windows x64 edition published alongside Android:
 - Added **Minab OpenVPN for Windows (`x64`)** (`windows/`): `.NET 8 + WebView2` desktop app paired with bundled `OpenVPN 2.6.23 + Wintun 0.14.1`. Matches Android's tabs, animated Power Orb, zero-lag row halos, Ping Test & Real Test (with smart clearing & muted-gray restore), Unique Multi-Group architecture, Smart Tools (`✨`), Dead Servers cleanup, Test History, zero-credential cross-platform Backup/Share ZIPs, live speed & usage graphs, DPAPI credential encryption, 141 vector flags, 9 languages, System Tray, and Floating Desktop Widget.
 

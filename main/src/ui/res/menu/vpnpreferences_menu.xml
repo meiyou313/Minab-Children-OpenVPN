@@ -7,6 +7,13 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/save_vpn"
+        android:alphabeticShortcut="s"
+        android:icon="@drawable/ic_baseline_check_24"
+        app:showAsAction="always"
+        android:title="@string/save" />
+
+    <item
         android:id="@+id/remove_vpn"
         android:alphabeticShortcut="d"
         android:icon="@drawable/ic_menu_delete"

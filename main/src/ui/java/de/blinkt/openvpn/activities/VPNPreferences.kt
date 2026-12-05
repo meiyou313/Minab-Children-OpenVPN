@@ -5,6 +5,7 @@
 package de.blinkt.openvpn.activities
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.preference.PreferenceActivity
@@ -27,10 +28,12 @@ import de.blinkt.openvpn.R
 import de.blinkt.openvpn.VpnProfile
 import de.blinkt.openvpn.core.ProfileManager
 import de.blinkt.openvpn.core.VpnStatus
+import de.blinkt.openvpn.fragments.OpenVpnPreferencesFragment
 import de.blinkt.openvpn.fragments.Settings_Allowed_Apps
 import de.blinkt.openvpn.fragments.Settings_Authentication
 import de.blinkt.openvpn.fragments.Settings_Basic
 import de.blinkt.openvpn.fragments.Settings_Connections
+import de.blinkt.openvpn.fragments.Settings_Fragment
 import de.blinkt.openvpn.fragments.Settings_IP
 import de.blinkt.openvpn.fragments.Settings_Obscure
 import de.blinkt.openvpn.fragments.Settings_Routing
@@ -218,6 +221,10 @@ class VPNPreferences : BaseActivity(), VpnStatus.ProfileNotifyListener {
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == R.id.save_vpn) {
+            saveAndClose()
+            return true
+        }
         if (item.itemId == R.id.remove_vpn) askProfileRemoval()
         if (item.itemId == R.id.duplicate_vpn) {
             val data = Intent()
@@ -229,9 +236,27 @@ class VPNPreferences : BaseActivity(), VpnStatus.ProfileNotifyListener {
         return super.onOptionsItemSelected(item)
     }
 
+    private fun saveAndClose() {
+        for (frag in supportFragmentManager.fragments) {
+            when (frag) {
+                is Settings_Fragment -> frag.flushChanges()
+                is OpenVpnPreferencesFragment -> frag.flushChanges()
+            }
+        }
+        mProfile?.let {
+            it.mOriginalConfig = null
+            ProfileManager.saveProfile(this, it)
+        }
+        ProfileManager.getInstance(this).saveProfileList(this)
+        MinabProfileBus.notifyChanged()
+        Toast.makeText(this, R.string.minab_saved_toast, Toast.LENGTH_SHORT).show()
+        setResult(RESULT_OK, intent)
+        finish()
+    }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.vpnpreferences_menu, menu)
+        menu.findItem(R.id.save_vpn)?.icon?.mutate()?.setTint(Color.WHITE)
 
         return super.onCreateOptionsMenu(menu)
     }

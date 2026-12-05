@@ -44,6 +44,11 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -95,6 +100,8 @@ public class RealTester implements VpnStatus.StateListener {
         /** Ask the caller to connect this profile (UI thread; the
             caller uses its own startVPN / LaunchVPN path). */
         void onConnectRequested(VpnProfile profile);
+        /** Optional callback when Real Test pauses to wait for Wi-Fi / Internet recovery. */
+        default void onWaitingForNetwork(boolean waiting) {}
     }
 
     private static final Object LOCK = new Object();
@@ -248,6 +255,7 @@ public class RealTester implements VpnStatus.StateListener {
                 waitForDisconnected(10_000);
             }
             if (stopped() || myRunId != runId) return;
+            if (!waitForNetworkAvailable(myRunId)) return;
             // Stage 1: fast parallel ping, unless every profile
             // already has a ping result from the last 5 minutes.
             // Minab Beta v0.9.6.2 (fix #3) — when the user turned
@@ -292,9 +300,11 @@ public class RealTester implements VpnStatus.StateListener {
             realWorkingCount = 0;
             realCurrentName = ranked.isEmpty() ? null : ranked.get(0).mName;
             postRealProgress();
-            for (VpnProfile profile : ranked) {
-                if (realWorkingCount >= targetPasses) break;
+            for (int i = 0; i < ranked.size(); i++) {
+                VpnProfile profile = ranked.get(i);
+                if (targetPasses > 0 && realWorkingCount >= targetPasses) break;
                 if (stopped() || myRunId != runId) break;
+                if (!waitForNetworkAvailable(myRunId)) break;
                 // Minab Beta v0.9.6.2 (fix #3) — belt and braces:
                 // with "test unpinged" off, a server without a
                 // fresh ping-OK must never be connected, even if
@@ -322,6 +332,11 @@ public class RealTester implements VpnStatus.StateListener {
                 // nothing was connected, so there is nothing to
                 // disconnect.
                 if (!probeServer(profile)) {
+                    if (!stopped() && myRunId == runId && !isUnderlyingNetworkAvailable()) {
+                        if (!waitForNetworkAvailable(myRunId)) break;
+                        i--;
+                        continue;
+                    }
                     if (myRunId == runId && !cancelled.get()) {
                         profile.mLastRealMs = -1;
                         profile.mLastRealTime = System.currentTimeMillis();
@@ -344,6 +359,21 @@ public class RealTester implements VpnStatus.StateListener {
                     ms = testTelegram();
                     ok = ms >= 0;
                 }
+                // Drop this server before recording/advancing. Guarded by
+                // generation: an older, cancelled run must never
+                // disconnect a newer run's server.
+                if (myRunId == runId && VpnStatus.isVPNActive()) {
+                    MinabUiBridge.setDisconnectingUuid(profile.getUUIDString(), 0L);
+                    requestDisconnect();
+                    waitForDisconnected(10_000);
+                }
+                if (stopped() || myRunId != runId) break;
+                // If Wi-Fi / cellular dropped mid-attempt, wait for network and retry instead of marking Blocked
+                if (!ok && !isUnderlyingNetworkAvailable()) {
+                    if (!waitForNetworkAvailable(myRunId)) break;
+                    i--;
+                    continue;
+                }
                 // Record the result. Guarded by runId: a superseded
                 // run must not touch the new run's counters.
                 if (myRunId == runId && !cancelled.get()) {
@@ -359,14 +389,6 @@ public class RealTester implements VpnStatus.StateListener {
                     if (finalOk) realWorkingCount++;
                     postRealProgress();
                     postToMain(() -> listener.onProfileResult(profile));
-                }
-                // Drop this server before the next one. Guarded by
-                // generation: an older, cancelled run must never
-                // disconnect a newer run's server.
-                if (myRunId == runId && VpnStatus.isVPNActive()) {
-                    MinabUiBridge.setDisconnectingUuid(profile.getUUIDString(), 0L);
-                    requestDisconnect();
-                    waitForDisconnected(10_000);
                 }
             }
             // Leave no VPN up behind the run.
@@ -393,6 +415,64 @@ public class RealTester implements VpnStatus.StateListener {
             final int working = realWorkingCount;
             postToMain(() -> listener.onFinished(wasCancelled, working));
         }
+    }
+
+    private boolean isUnderlyingNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network[] all = cm.getAllNetworks();
+                if (all != null) {
+                    for (Network net : all) {
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                        if (caps != null
+                                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+            @SuppressWarnings("deprecation")
+            NetworkInfo info = cm.getActiveNetworkInfo();
+            return info != null && info.isConnected();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    private boolean waitForNetworkAvailable(int myRunId) {
+        if (isUnderlyingNetworkAvailable()) return true;
+        postToMain(() -> listener.onWaitingForNetwork(true));
+        while (!isUnderlyingNetworkAvailable()) {
+            if (stopped() || myRunId != runId) {
+                postToMain(() -> listener.onWaitingForNetwork(false));
+                return false;
+            }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                postToMain(() -> listener.onWaitingForNetwork(false));
+                return false;
+            }
+        }
+        try {
+            Thread.sleep(1500);
+        } catch (InterruptedException e) {
+            postToMain(() -> listener.onWaitingForNetwork(false));
+            return false;
+        }
+        if (stopped() || myRunId != runId) {
+            postToMain(() -> listener.onWaitingForNetwork(false));
+            return false;
+        }
+        if (!isUnderlyingNetworkAvailable()) {
+            return waitForNetworkAvailable(myRunId);
+        }
+        postToMain(() -> listener.onWaitingForNetwork(false));
+        return true;
     }
 
     private void postRealProgress() {

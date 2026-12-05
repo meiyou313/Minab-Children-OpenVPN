@@ -258,7 +258,7 @@
 
     showSort(currentMode, onPick) {
       const opts = [
-        { mode: 2, label: t("minab_sort_opt_real", "Real Test Speed"), badge: t("minab_sort_best_badge", "BEST · RECOMMENDED") },
+        { mode: 2, label: t("minab_sort_opt_real", "Best (Real Test)"), badge: t("minab_sort_best_badge", "BEST · RECOMMENDED") },
         { mode: 1, label: t("minab_sort_opt_ping", "Ping Speed") },
         { mode: 4, label: t("minab_sort_opt_country", "Country / Group") },
         { mode: 0, label: t("minab_sort_opt_name", "Name (A–Z)") },
@@ -571,19 +571,31 @@
 
     async showTestHistory(onConnect, onRefresh) {
       let netFilter = "__all__";
+      const prefKey = "minab_history_hide_zero";
+      let hideZero = localStorage.getItem(prefKey) !== "false";
       const renderHistory = async () => {
         const runs = await window.MinabBridge.call("getTestHistory");
         const nets = Array.from(new Set(runs.map((r) => r.networkLabel || "Other")));
-        const shown = netFilter === "__all__" ? runs : runs.filter((r) => (r.networkLabel || "Other") === netFilter);
+        const netFiltered = netFilter === "__all__" ? runs : runs.filter((r) => (r.networkLabel || "Other") === netFilter);
+        const shown = hideZero ? netFiltered.filter((r) => (r.workingCount || 0) > 0) : netFiltered;
+        const emptyText = runs.length === 0
+          ? t("minab_history_empty", "No test history yet")
+          : (hideZero && netFiltered.length > 0
+              ? t("minab_history_all_hidden", "All %1$d saved run(s) had 0 working servers. Turn off the filter above to view them.", netFiltered.length)
+              : t("minab_history_empty", "No test history yet"));
         openModal({
           title: t("minab_history_title", "Test History"),
           bodyHtml: `
-            ${runs.length === 0 ? `<div style="padding:20px;text-align:center;color:var(--text-secondary);">${esc(t("minab_history_empty", "No test history yet"))}</div>` : ""}
             ${nets.length > 1 ? `
               <div class="chips-scroll" style="margin-bottom:8px;">
                 <button class="chip ${netFilter === "__all__" ? "selected" : ""}" data-hf="__all__">${esc(t("minab_all_tab", "All"))}</button>
                 ${nets.map((n) => `<button class="chip ${netFilter === n ? "selected" : ""}" data-hf="${esc(n)}">${esc(n)}</button>`).join("")}
               </div>` : ""}
+            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin-bottom:8px;cursor:pointer;color:var(--text-secondary);">
+              <input type="checkbox" id="hist-hide-zero" ${hideZero ? "checked" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
+              <span>${esc(t("minab_history_hide_empty", "Hide runs with 0 working"))}</span>
+            </label>
+            ${shown.length === 0 ? `<div style="padding:20px;text-align:center;color:var(--text-secondary);">${esc(emptyText)}</div>` : ""}
             ${shown
               .map(
                 (r) => `
@@ -607,6 +619,14 @@
           buttonsHtml: `<button class="btn btn-outline" id="dlg-close">${esc(t("close", "Close"))}</button>`,
           onBind: () => {
             document.getElementById("dlg-close").onclick = closeModal;
+            const hzCb = document.getElementById("hist-hide-zero");
+            if (hzCb) {
+              hzCb.onchange = () => {
+                hideZero = hzCb.checked;
+                localStorage.setItem(prefKey, hideZero ? "true" : "false");
+                renderHistory();
+              };
+            }
             modalRoot().querySelectorAll("[data-hf]").forEach((c) => {
               c.onclick = () => { netFilter = c.getAttribute("data-hf"); renderHistory(); };
             });

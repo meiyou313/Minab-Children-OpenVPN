@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.3-beta";
-    public const int VersionCode = 30;
+    public const string VersionName = "0.9.8.4-beta";
+    public const int VersionCode = 31;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";
@@ -27,9 +27,10 @@ public static class RealTestSettingsDefaults
     public const int MinWaitSeconds = 5;
     public const int MaxWaitSeconds = 45;
 
+    public const int AllServers = 0;
     public const int RecommendedMaxServers = 10;
-    public const int MinMaxServers = 3;
-    public const int MaxMaxServers = 30;
+    public const int MinMaxServers = 1;
+    public const int MaxMaxServers = 100;
 
     public const bool RecommendedTestUnpinged = false;
     public const string RecommendedTestUrl = "https://api.telegram.org/";

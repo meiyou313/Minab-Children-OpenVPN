@@ -16,6 +16,7 @@ import android.graphics.Typeface
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -31,9 +32,13 @@ import java.util.Locale
 
 object MinabTestHistoryDialog {
 
+    private const val PREFS_NAME = "MinabPrefs"
+    private const val KEY_HIDE_EMPTY_RUNS = "minab_history_hide_empty_v1"
+
     fun show(context: Context, onConnectProfile: (VpnProfile) -> Unit) {
         val root = LayoutInflater.from(context).inflate(R.layout.minab_test_history_dialog, null)
         val filterRow = root.findViewById<LinearLayout>(R.id.minab_history_filters)
+        val hideEmptyCheck = root.findViewById<CheckBox>(R.id.minab_history_hide_empty)
         val listContainer = root.findViewById<LinearLayout>(R.id.minab_history_list)
         val emptyView = root.findViewById<TextView>(R.id.minab_history_empty)
         val clearAllBtn = root.findViewById<TextView>(R.id.minab_history_clear_all)
@@ -44,6 +49,10 @@ object MinabTestHistoryDialog {
             .create()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         closeBtn?.setOnClickListener { dialog.dismiss() }
+
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        var hideEmpty = prefs.getBoolean(KEY_HIDE_EMPTY_RUNS, true)
+        hideEmptyCheck?.isChecked = hideEmpty
 
         var selectedFilter: String? = null
         val timeFormat = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
@@ -84,10 +93,20 @@ object MinabTestHistoryDialog {
                 filterRow.addView(chip)
             }
 
-            val shown = if (selectedFilter == null) allRuns
+            val netFiltered = if (selectedFilter == null) allRuns
             else allRuns.filter { it.networkLabel == selectedFilter }
+            val shown = if (hideEmpty) netFiltered.filter { it.workingCount > 0 } else netFiltered
 
-            emptyView.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            if (shown.isEmpty()) {
+                emptyView.visibility = View.VISIBLE
+                emptyView.text = if (hideEmpty && netFiltered.isNotEmpty()) {
+                    context.getString(R.string.minab_history_all_hidden, netFiltered.size)
+                } else {
+                    context.getString(R.string.minab_history_empty)
+                }
+            } else {
+                emptyView.visibility = View.GONE
+            }
             clearAllBtn.visibility = if (allRuns.isEmpty()) View.GONE else View.VISIBLE
 
             for (run in shown) {
@@ -172,6 +191,12 @@ object MinabTestHistoryDialog {
                 }
                 listContainer.addView(card)
             }
+        }
+
+        hideEmptyCheck?.setOnCheckedChangeListener { _, checked ->
+            hideEmpty = checked
+            prefs.edit().putBoolean(KEY_HIDE_EMPTY_RUNS, checked).apply()
+            render()
         }
 
         clearAllBtn.setOnClickListener {

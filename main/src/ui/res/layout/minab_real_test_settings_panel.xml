@@ -152,12 +152,15 @@
 
         <TextView
             android:id="@+id/minab_real_settings_max_value"
-            android:layout_width="44dp"
-            android:layout_height="wrap_content"
+            android:layout_width="42dp"
+            android:layout_height="26dp"
+            android:clickable="true"
+            android:focusable="true"
             android:fontFamily="@font/vazirmatn"
             android:gravity="center"
             android:textColor="@color/minab_text_primary"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/minab_real_settings_max_plus"
@@ -167,6 +170,23 @@
             android:contentDescription="@string/minab_real_settings_max_plus_desc"
             android:scaleType="center"
             android:src="@drawable/minab_ic_plus" />
+
+        <TextView
+            android:id="@+id/minab_real_settings_max_all"
+            android:layout_width="wrap_content"
+            android:layout_height="26dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/minab_chip_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="@font/vazirmatn"
+            android:gravity="center"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="@string/minab_real_settings_all"
+            android:textColor="@color/minab_chip_text"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Target server URL selector -->

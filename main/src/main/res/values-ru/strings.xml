@@ -59,7 +59,7 @@
     <string name="minab_real_settings_url">Целевой сайт теста</string>
     <string name="minab_sort_title">Сортировка серверов</string>
     <string name="minab_sort_best_badge">ЛУЧШЕЕ · РЕКОМЕНД.</string>
-    <string name="minab_sort_short_real">Реал</string>
+    <string name="minab_sort_short_real">Лучшие</string>
     <string name="minab_sort_short_ping">Пинг</string>
     <string name="minab_sort_short_country">Группа</string>
     <string name="minab_sort_short_name">А–Я</string>

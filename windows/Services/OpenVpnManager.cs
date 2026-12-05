@@ -548,12 +548,17 @@ public sealed class OpenVpnManager : IDisposable
             _statusDetail = stateName;
         }
 
+        bool changed = false;
         lock (_stateLock)
         {
             if (!IsCurrentSession(mySeq) || _userStopped) return;
-            State = next;
+            if (State != next)
+            {
+                State = next;
+                changed = true;
+            }
         }
-        StateChanged?.Invoke();
+        if (changed) StateChanged?.Invoke();
     }
 
     private void HandleMgmtByteCount(string payload, long mySeq)

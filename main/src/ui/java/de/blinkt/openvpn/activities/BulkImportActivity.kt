@@ -131,16 +131,28 @@ class BulkImportActivity : BaseActivity() {
 
         doneButton.setOnClickListener { finish() }
         footerBackButton.setOnClickListener { finish() }
+        val homeFab = findViewById<View>(R.id.minab_bulk_home_fab)
+        homeFab?.setOnClickListener { finish() }
         skipGeoIpButton.setOnClickListener {
             geoCancelled.set(true)
             skipGeoIpButton.isEnabled = false
         }
 
-        val root = findViewById<View>(R.id.minab_bulk_root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        val frame = findViewById<View>(R.id.minab_bulk_frame)
+        val dp88 = (88 * resources.displayMetrics.density).toInt()
+        val dp18 = (18 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = bars.top }
-            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bars.bottom)
+            rootScroll.setPadding(
+                rootScroll.paddingLeft,
+                rootScroll.paddingTop,
+                rootScroll.paddingRight,
+                dp88 + bars.bottom
+            )
+            homeFab?.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                bottomMargin = dp18 + bars.bottom
+            }
             insets
         }
 

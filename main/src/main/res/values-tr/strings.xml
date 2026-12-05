@@ -59,7 +59,7 @@
     <string name="minab_real_settings_url">Hedef test URL</string>
     <string name="minab_sort_title">Sunucuları sırala</string>
     <string name="minab_sort_best_badge">EN İYİ · ÖNERİLEN</string>
-    <string name="minab_sort_short_real">Gerçek</string>
+    <string name="minab_sort_short_real">En iyi</string>
     <string name="minab_sort_short_ping">Ping</string>
     <string name="minab_sort_short_country">Grup</string>
     <string name="minab_sort_short_name">A–Z</string>
