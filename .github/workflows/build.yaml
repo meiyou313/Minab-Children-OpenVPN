@@ -38,3 +38,4 @@ jobs:
         with:
           name: build-${{matrix.target}}-release-apk
           path: main/build/outputs/apk/**/*universal*.apk
+          retention-days: 1
