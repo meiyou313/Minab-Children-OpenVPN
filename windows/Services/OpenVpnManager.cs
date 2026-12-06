@@ -221,7 +221,7 @@ public sealed class OpenVpnManager : IDisposable
         var ovpnPath = Path.Combine(runtimeDir, $"minab_{mySeq}.ovpn");
         var settings = _storage.LoadSettings();
         var runtimeConfig = OvpnParser.BuildRuntimeOvpn(profile, mgmtPort, null, settings.BypassRoutes);
-        await File.WriteAllTextAsync(ovpnPath, runtimeConfig, Encoding.UTF8);
+        await File.WriteAllTextAsync(ovpnPath, runtimeConfig, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         CancellationTokenSource cts;
         lock (_stateLock)
@@ -333,7 +333,8 @@ public sealed class OpenVpnManager : IDisposable
             {
                 try
                 {
-                    using var wd = new CancellationTokenSource(450);
+                    int watchdogMs = waitExit ? 1500 : 1200;
+                    using var wd = new CancellationTokenSource(watchdogMs);
                     await procToStop.WaitForExitAsync(wd.Token);
                 }
                 catch

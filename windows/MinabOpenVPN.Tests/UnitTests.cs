@@ -387,4 +387,88 @@ public sealed class UnitTests
         Assert.False(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Wireless80211, "Wi-Fi", "Intel(R) Wi-Fi 6 AX201"));
         Assert.False(AppController.IsVirtualVpnAdapter(NetworkInterfaceType.Ethernet, "Ethernet", "Realtek PCIe GbE Family Controller"));
     }
+
+    [Fact]
+    public void OvpnParser_RuntimeConfig_AddsFailoverTimeoutsAndBlockOutsideDns_WithoutDuplicatingExisting()
+    {
+        var multiRemoteOvpn = """
+            client
+            dev tun
+            proto tcp
+            remote 146.70.202.2 8443
+            remote 146.70.202.2 443
+            remote 146.70.202.2 7770
+            auth-user-pass
+            <ca>
+            -----BEGIN CERTIFICATE-----
+            MIIB
+            -----END CERTIFICATE-----
+            </ca>
+            """;
+        var multiProf = OvpnParser.ParseOvpn(multiRemoteOvpn, "us-free-58.protonvpn.tcp.ovpn");
+        var multiRuntime = OvpnParser.BuildRuntimeOvpn(multiProf, 25400, null);
+        Assert.Contains("connect-timeout 8", multiRuntime);
+        Assert.Contains("connect-retry 2 15", multiRuntime);
+        Assert.Contains("hand-window 15", multiRuntime);
+        Assert.Contains("block-outside-dns", multiRuntime);
+
+        var singleProf = OvpnParser.ParseOvpn(SampleOvpn, "single.ovpn");
+        var singleRuntime = OvpnParser.BuildRuntimeOvpn(singleProf, 25401, null);
+        Assert.Contains("hand-window 25", singleRuntime);
+        Assert.Contains("block-outside-dns", singleRuntime);
+
+        var customOvpn = """
+            client
+            dev tun
+            proto tcp
+            remote 203.0.113.5 443
+            connect-timeout 20
+            connect-retry 4 60
+            hand-window 40
+            route-nopull
+            <ca>
+            -----BEGIN CERTIFICATE-----
+            MIIB
+            -----END CERTIFICATE-----
+            </ca>
+            """;
+        var customProf = OvpnParser.ParseOvpn(customOvpn, "custom.ovpn");
+        var customRuntime = OvpnParser.BuildRuntimeOvpn(customProf, 25402, null);
+        Assert.Contains("connect-timeout 20", customRuntime);
+        Assert.Contains("connect-retry 4 60", customRuntime);
+        Assert.Contains("hand-window 40", customRuntime);
+        Assert.DoesNotContain("connect-timeout 8", customRuntime);
+        Assert.DoesNotContain("connect-retry 2 15", customRuntime);
+        Assert.DoesNotContain("hand-window 15", customRuntime);
+        Assert.DoesNotContain("hand-window 25", customRuntime);
+        Assert.DoesNotContain("block-outside-dns", customRuntime);
+    }
+
+    [Fact]
+    public void DiagnosticsService_PersistsAndClearsOpenVpnLog()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "minab-diag-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage1 = new StorageService(tmp);
+            var diag1 = new DiagnosticsService(storage1);
+            diag1.AppendOpenVpnLog("Initialization Sequence Completed");
+            diag1.AppendOpenVpnLog("MANAGEMENT: CMD 'password ...' hidden");
+
+            var storage2 = new StorageService(tmp);
+            var diag2 = new DiagnosticsService(storage2);
+            var loaded = diag2.GetOpenVpnLogText();
+            Assert.Contains("Initialization Sequence Completed", loaded);
+            Assert.Contains("[redacted management auth line]", loaded);
+            Assert.DoesNotContain("CMD 'password", loaded);
+
+            diag2.ClearOpenVpnLog();
+            var diag3 = new DiagnosticsService(new StorageService(tmp));
+            Assert.Equal(string.Empty, diag3.GetOpenVpnLogText());
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { }
+        }
+    }
 }

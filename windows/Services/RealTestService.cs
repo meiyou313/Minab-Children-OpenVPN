@@ -316,9 +316,6 @@ public sealed class RealTestService
                 .ToList();
             candidateTotal = candidates.Count;
 
-            using var testHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 5, 15)) };
-            testHttp.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN");
-
             for (int i = 0; i < candidates.Count && !cts.IsCancellationRequested; i++)
             {
                 if (targetWorking > 0 && workingCount >= targetWorking) break;
@@ -356,19 +353,49 @@ public sealed class RealTestService
                         secLeft = Math.Max(0, waitSeconds - (int)(sw.ElapsedMilliseconds / 1000));
                     }
 
-                    if (_vpn.State == VpnConnectState.Connected && !itemCts.IsCancellationRequested)
+                    if (_vpn.State == VpnConnectState.Connected && !cts.IsCancellationRequested)
                     {
-                        var fetchSw = Stopwatch.StartNew();
-                        using var resp = await testHttp.GetAsync(testUrl, itemCts.Token);
-                        fetchSw.Stop();
-                        ok = ((int)resp.StatusCode is >= 200 and < 400) || resp.IsSuccessStatusCode;
-                        if (ok)
+                        // Give Windows TCP/IP stack time to settle Wintun routes & pushed DNS
+                        await Task.Delay(600, cts.Token);
+                        for (int attempt = 0; attempt < 2 && !ok && !cts.IsCancellationRequested; attempt++)
                         {
-                            long ms = Math.Max(1, sw.ElapsedMilliseconds);
-                            p.LastRealMs = ms;
-                            p.LastRealTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                            p.LastRealResult = $"{ms} ms";
-                            workingCount++;
+                            if (attempt > 0)
+                                await Task.Delay(500, cts.Token);
+                            try
+                            {
+                                using var handler = new SocketsHttpHandler
+                                {
+                                    PooledConnectionLifetime = TimeSpan.Zero,
+                                    AllowAutoRedirect = true,
+                                    UseProxy = settings.UseSystemProxy,
+                                    ConnectTimeout = TimeSpan.FromSeconds(8)
+                                };
+                                using var probeHttp = new HttpClient(handler)
+                                {
+                                    Timeout = TimeSpan.FromSeconds(10)
+                                };
+                                probeHttp.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN");
+                                var fetchSw = Stopwatch.StartNew();
+                                using var resp = await probeHttp.GetAsync(testUrl, cts.Token);
+                                fetchSw.Stop();
+                                ok = (int)resp.StatusCode is >= 200 and <= 404;
+                                if (ok)
+                                {
+                                    long ms = Math.Max(50, fetchSw.ElapsedMilliseconds);
+                                    p.LastRealMs = ms;
+                                    p.LastRealTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                                    p.LastRealResult = $"{ms} ms";
+                                    workingCount++;
+                                }
+                            }
+                            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                            {
+                                throw;
+                            }
+                            catch
+                            {
+                                ok = false;
+                            }
                         }
                     }
                 }
@@ -384,6 +411,10 @@ public sealed class RealTestService
                 {
                     await _vpn.DisconnectAsync(userInitiated: false, waitExit: true);
                     RemoveTestingUuid(p.Uuid);
+                    if (!cts.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(250, cts.Token); } catch { }
+                    }
                 }
 
                 if (cts.IsCancellationRequested) break;

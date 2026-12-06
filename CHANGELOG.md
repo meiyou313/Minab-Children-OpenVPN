@@ -2,6 +2,13 @@
 
 All notable changes, newest first. Each GitHub release shows only its own version's notes.
 
+New in v0.9.8.5 — Windows OpenVPN multi-port failover, DNS leak protection, Real Test reliability & persistent OpenVPN logs:
+- **Fast Multi-Port Failover on Windows (`OvpnParser`):** Automatically adds `connect-timeout 8`, `connect-retry 2 15`, and `hand-window 15` (or `25` for single-remote configs) when not already specified in the `.ovpn`, preventing OpenVPN 2.6 from stalling the full Real Test wait window on a blocked port in multi-remote configs (such as ProtonVPN `8443`/`443`/`7770`).
+- **Windows DNS Leak & Poisoning Protection (`block-outside-dns`):** Injects `block-outside-dns` in Windows runtime configs (unless `route-nopull` or `block-outside-dns` is already present) so ISP DNS resolvers never race ahead of pushed tunnel DNS.
+- **Reliable Windows Real Test HTTP Probe (`RealTestService`):** Waits `600 ms` after tunnel `CONNECTED` for Windows routes & pushed DNS to settle, runs up to 2 fresh non-pooled `SocketsHttpHandler` HTTP probes, accepts HTTP `200..404` responses (matching Android), and waits `250 ms` between Wintun teardowns.
+- **Safer Wintun Teardown & BOM-Free Runtime Configs (`OpenVpnManager`):** Writes temp runtime `.ovpn` files without a UTF-8 BOM and raises the graceful shutdown watchdog from `450 ms` to `1200–1500 ms` so Wintun and WFP DNS rules clean up reliably.
+- **Persistent Windows OpenVPN Logs (`DiagnosticsService`):** Persists OpenVPN logs across app restarts in `%APPDATA%\MinabOpenVPN\diagnostics\openvpn.log` (capped at 1000 lines / ~180 KB, with management passwords redacted).
+
 New in v0.9.8.4 — UX refinements, smart deduplication, natural sorting, Real Test resilience & Windows stability:
 - **Explicit Save button in Server Edit:** Added a visible Save action in the Android Edit Config toolbar (`VPNPreferences`) and at the top of the Windows Edit Config header (`Edit Config` overlay), flushing all pending changes cleanly.
 - **Natural Numeric Sorting (`A–Z`):** Server names now sort numerically chunk-by-chunk (`1 < 2 < 4 < 51 < 135 < 137` instead of lexicographical `1 -> 135 -> 137 -> 4`) across both Android and Windows.

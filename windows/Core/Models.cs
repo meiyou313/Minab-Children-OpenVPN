@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.4-beta";
-    public const int VersionCode = 31;
+    public const string VersionName = "0.9.8.5-beta";
+    public const int VersionCode = 32;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";

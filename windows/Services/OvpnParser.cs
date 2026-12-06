@@ -258,6 +258,12 @@ public static partial class OvpnParser
         var sb = new StringBuilder();
         bool inBlock = false;
         bool hasDevTun = false;
+        bool hasConnectTimeout = false;
+        bool hasConnectRetry = false;
+        bool hasHandWindow = false;
+        bool hasBlockOutsideDns = false;
+        bool hasRouteNoPull = false;
+        int remoteCount = 0;
 
         foreach (var rawLine in NormalizeNewlines(profile.RawOvpn).Split('\n'))
         {
@@ -280,10 +286,23 @@ public static partial class OvpnParser
                 continue;
 
             var tokens = TokenizeLine(trimmed);
-            if (tokens.Count >= 2 && tokens[0].Equals("dev", StringComparison.OrdinalIgnoreCase) &&
-                tokens[1].StartsWith("tun", StringComparison.OrdinalIgnoreCase))
+            if (tokens.Count > 0)
             {
-                hasDevTun = true;
+                var cmd = tokens[0].ToLowerInvariant();
+                if (cmd == "dev" && tokens.Count >= 2 && tokens[1].StartsWith("tun", StringComparison.OrdinalIgnoreCase))
+                    hasDevTun = true;
+                else if (cmd == "connect-timeout")
+                    hasConnectTimeout = true;
+                else if (cmd == "connect-retry")
+                    hasConnectRetry = true;
+                else if (cmd == "hand-window")
+                    hasHandWindow = true;
+                else if (cmd == "block-outside-dns")
+                    hasBlockOutsideDns = true;
+                else if (cmd == "route-nopull")
+                    hasRouteNoPull = true;
+                else if (cmd == "remote" && tokens.Count >= 2)
+                    remoteCount++;
             }
 
             // Strip Android persist/setenv directives not needed on Windows
@@ -305,6 +324,14 @@ public static partial class OvpnParser
         if (!hasDevTun)
             sb.AppendLine("dev tun");
         sb.AppendLine("auth-nocache");
+        if (!hasConnectTimeout)
+            sb.AppendLine("connect-timeout 8");
+        if (!hasConnectRetry)
+            sb.AppendLine("connect-retry 2 15");
+        if (!hasHandWindow)
+            sb.AppendLine(remoteCount > 1 ? "hand-window 15" : "hand-window 25");
+        if (!hasBlockOutsideDns && !hasRouteNoPull)
+            sb.AppendLine("block-outside-dns");
 
         if (!string.IsNullOrEmpty(authFilePath))
         {

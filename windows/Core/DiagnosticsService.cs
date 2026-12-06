@@ -19,10 +19,24 @@ public sealed class DiagnosticsService
     {
         _diagDir = Path.Combine(storage.DataDir, "diagnostics");
         Directory.CreateDirectory(_diagDir);
+        try
+        {
+            if (File.Exists(OpenVpnLogPath))
+            {
+                var lines = File.ReadAllLines(OpenVpnLogPath);
+                if (lines.Length > MaxOpenVpnLines)
+                    lines = lines.Skip(lines.Length - MaxOpenVpnLines).ToArray();
+                _ovpnLogLines.AddRange(lines);
+            }
+        }
+        catch
+        {
+        }
     }
 
     private string CrashPath => Path.Combine(_diagDir, "crash.txt");
     private string BreadcrumbPath => Path.Combine(_diagDir, "breadcrumbs.txt");
+    private string OpenVpnLogPath => Path.Combine(_diagDir, "openvpn.log");
 
     public bool HasSavedCrash
     {
@@ -79,13 +93,26 @@ public sealed class DiagnosticsService
             _ovpnLogLines.Add(clean);
             if (_ovpnLogLines.Count > MaxOpenVpnLines)
                 _ovpnLogLines.RemoveAt(0);
+            try
+            {
+                File.AppendAllText(OpenVpnLogPath, clean + Environment.NewLine);
+                if (new FileInfo(OpenVpnLogPath).Length > 180_000)
+                    File.WriteAllLines(OpenVpnLogPath, _ovpnLogLines);
+            }
+            catch
+            {
+            }
         }
         OpenVpnLogAppended?.Invoke(clean);
     }
 
     public void ClearOpenVpnLog()
     {
-        lock (_lock) _ovpnLogLines.Clear();
+        lock (_lock)
+        {
+            _ovpnLogLines.Clear();
+            try { if (File.Exists(OpenVpnLogPath)) File.Delete(OpenVpnLogPath); } catch { }
+        }
     }
 
     public void ClearAllLogs()
@@ -94,6 +121,7 @@ public sealed class DiagnosticsService
         {
             try { if (File.Exists(CrashPath)) File.Delete(CrashPath); } catch { }
             try { if (File.Exists(BreadcrumbPath)) File.Delete(BreadcrumbPath); } catch { }
+            try { if (File.Exists(OpenVpnLogPath)) File.Delete(OpenVpnLogPath); } catch { }
             _ovpnLogLines.Clear();
         }
     }
