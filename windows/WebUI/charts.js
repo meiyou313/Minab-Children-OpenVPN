@@ -81,7 +81,7 @@
 
       if (!points || points.length < 2) {
         ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--text-secondary") || "#646C92";
-        ctx.font = "11px Vazirmatn, sans-serif";
+        ctx.font = '11.5px "Segoe UI", Vazirmatn, sans-serif';
         ctx.textAlign = "center";
         ctx.fillText(window.MinabI18n.t("notenoughdata", "No traffic samples yet"), w / 2, h / 2 + 4);
         ctx.restore();

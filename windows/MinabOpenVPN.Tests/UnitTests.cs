@@ -357,15 +357,15 @@ public sealed class UnitTests
     }
 
     [Fact]
-    public void RealTestSettings_SupportsAllAndAbove30()
+    public void RealTestSettings_ClampsLegacyZeroToRecommended_AndSupportsAbove30()
     {
         var tmp = Path.Combine(Path.GetTempPath(), "minab-settings-test-" + Guid.NewGuid().ToString("N"));
         try
         {
             var storage = new StorageService(tmp);
             storage.SaveSettings(new AppSettings { RealTestMaxServers = RealTestSettingsDefaults.AllServers });
-            var loadedAll = storage.LoadSettings();
-            Assert.Equal(0, loadedAll.RealTestMaxServers);
+            var loadedLegacyZero = storage.LoadSettings();
+            Assert.Equal(RealTestSettingsDefaults.RecommendedMaxServers, loadedLegacyZero.RealTestMaxServers);
 
             storage.SaveSettings(new AppSettings { RealTestMaxServers = 50 });
             var loaded50 = storage.LoadSettings();

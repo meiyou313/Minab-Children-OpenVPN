@@ -436,19 +436,26 @@ public sealed class OpenVpnManager : IDisposable
                 _mgmtWriter = writer;
             }
 
-            bool released = false;
+            _diag.AppendOpenVpnLog($"[MGMT] Connected to 127.0.0.1:{mgmtPort}");
+            await writer.WriteLineAsync("state on");
+            await writer.WriteLineAsync("bytecount 1");
+            await writer.WriteLineAsync("hold release");
+
             string? line;
             while (!ct.IsCancellationRequested && (line = await reader.ReadLineAsync(ct)) != null)
             {
                 if (!IsCurrentSession(mySeq) || _userStopped) break;
 
-                if (!released && line.StartsWith(">HOLD:", StringComparison.Ordinal))
+                if (line.StartsWith(">HOLD:", StringComparison.Ordinal))
                 {
-                    released = true;
-                    await writer.WriteLineAsync("state on");
-                    await writer.WriteLineAsync("log on");
-                    await writer.WriteLineAsync("bytecount 1");
                     await writer.WriteLineAsync("hold release");
+                    continue;
+                }
+
+                if (line.StartsWith(">FATAL:", StringComparison.Ordinal) ||
+                    line.StartsWith(">ERROR:", StringComparison.Ordinal))
+                {
+                    _diag.AppendOpenVpnLog($"[MGMT] {line}");
                     continue;
                 }
 

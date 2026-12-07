@@ -126,22 +126,26 @@ public sealed class AppController : IDisposable
             _failoverTriedUuids.Clear();
             _lastConnectError = string.Empty;
             _connectedAtTickMs = Environment.TickCount64;
-            _connectedPhysicalNetSig = CapturePhysicalNetworkSignature();
-            var active = FindProfile(Vpn.ActiveProfileUuid);
-            if (active != null)
+            if (!Tester.IsRunning)
             {
-                active.LastUsed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                SaveAllProfilesAndMeta();
+                _connectedPhysicalNetSig = CapturePhysicalNetworkSignature();
+                var active = FindProfile(Vpn.ActiveProfileUuid);
+                if (active != null)
+                {
+                    active.LastUsed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    SaveAllProfilesAndMeta();
+                }
+                _ = RefreshPublicIpAsync();
+                _ = RefreshLivePingAsync();
             }
-            _ = RefreshPublicIpAsync();
-            _ = RefreshLivePingAsync();
         }
         else if (Vpn.State == VpnConnectState.Disconnected)
         {
             ConnectedLivePingMs = null;
             _connectedAtTickMs = 0;
             _connectedPhysicalNetSig = string.Empty;
-            _ = RefreshPublicIpAsync();
+            if (!Tester.IsRunning)
+                _ = RefreshPublicIpAsync();
         }
 
         StateSnapshotChanged?.Invoke();

@@ -444,6 +444,9 @@
     <string name="minab_real_settings_all">همه</string>
     <string name="minab_real_cancel_confirm_title">لغو ریل تست؟</string>
     <string name="minab_real_cancel_confirm_msg">آیا مطمئن هستید می‌خواهید ریل تست در حال اجرا را متوقف کنید؟ نتایج تست‌شده تا این لحظه حفظ می‌شوند.</string>
+    <string name="minab_real_keep_running">ادامه تست</string>
+    <string name="minab_real_stop_test">توقف تست</string>
+    <string name="minab_real_checking_url">متصل شد · در حال بررسی %1$s…</string>
     <string name="minab_real_waiting_network">در انتظار بازگشت وای‌فای / اینترنت…</string>
     <string name="minab_bulk_home_fab_desc">بازگشت به صفحه اصلی</string>
 

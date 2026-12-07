@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using MinabOpenVPN.Core;
 
 namespace MinabOpenVPN.Services;
@@ -6,6 +9,7 @@ namespace MinabOpenVPN.Services;
 public sealed class RealTestProgress
 {
     public string Mode { get; init; } = "none"; // ping | real_ping | real | done | cancelled
+    public string Stage { get; init; } = string.Empty; // "" | connecting | checking
     public int Done { get; init; }
     public int Total { get; init; }
     public int Working { get; init; }
@@ -207,9 +211,10 @@ public sealed class RealTestService
 
         var settings = _storage.LoadSettings();
         int waitSeconds = settings.RealTestWaitSeconds;
-        int targetWorking = settings.RealTestMaxServers <= RealTestSettingsDefaults.AllServers
-            ? RealTestSettingsDefaults.AllServers
-            : Math.Min(targets.Count, settings.RealTestMaxServers);
+        int configuredMax = settings.RealTestMaxServers <= RealTestSettingsDefaults.AllServers
+            ? RealTestSettingsDefaults.RecommendedMaxServers
+            : Math.Clamp(settings.RealTestMaxServers, RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
+        int targetWorking = Math.Min(targets.Count, configuredMax);
         string testUrl = settings.RealTestUrl;
         bool testUnpinged = settings.RealTestUnpinged;
 
@@ -355,12 +360,32 @@ public sealed class RealTestService
 
                     if (_vpn.State == VpnConnectState.Connected && !cts.IsCancellationRequested)
                     {
+                        var shortHost = Uri.TryCreate(testUrl, UriKind.Absolute, out var tu) ? tu.Host : testUrl;
+                        ProgressChanged?.Invoke(new RealTestProgress
+                        {
+                            Mode = "real",
+                            Stage = "checking",
+                            Running = true,
+                            Done = realDone,
+                            Total = candidateTotal,
+                            Working = workingCount,
+                            TargetWorking = targetWorking,
+                            EtaSeconds = 0,
+                            CurrentName = p.Name,
+                            Detail = shortHost
+                        });
+
+                        FlushWindowsDnsCache();
                         // Give Windows TCP/IP stack time to settle Wintun routes & pushed DNS
-                        await Task.Delay(600, cts.Token);
+                        await Task.Delay(800, cts.Token);
+
                         for (int attempt = 0; attempt < 2 && !ok && !cts.IsCancellationRequested; attempt++)
                         {
                             if (attempt > 0)
+                            {
+                                FlushWindowsDnsCache();
                                 await Task.Delay(500, cts.Token);
+                            }
                             try
                             {
                                 using var handler = new SocketsHttpHandler
@@ -368,7 +393,29 @@ public sealed class RealTestService
                                     PooledConnectionLifetime = TimeSpan.Zero,
                                     AllowAutoRedirect = true,
                                     UseProxy = settings.UseSystemProxy,
-                                    ConnectTimeout = TimeSpan.FromSeconds(8)
+                                    ConnectTimeout = TimeSpan.FromSeconds(8),
+                                    ConnectCallback = async (ctx, token) =>
+                                    {
+                                        var addrs = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, AddressFamily.InterNetwork, token);
+                                        if (addrs.Length == 0)
+                                            addrs = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, token);
+                                        Exception? lastEx = null;
+                                        foreach (var ip in addrs)
+                                        {
+                                            var sock = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                                            try
+                                            {
+                                                await sock.ConnectAsync(ip, ctx.DnsEndPoint.Port, token);
+                                                return new NetworkStream(sock, ownsSocket: true);
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                sock.Dispose();
+                                                lastEx = ex;
+                                            }
+                                        }
+                                        throw lastEx ?? new SocketException((int)SocketError.HostUnreachable);
+                                    }
                                 };
                                 using var probeHttp = new HttpClient(handler)
                                 {
@@ -378,6 +425,7 @@ public sealed class RealTestService
                                 var fetchSw = Stopwatch.StartNew();
                                 using var resp = await probeHttp.GetAsync(testUrl, cts.Token);
                                 fetchSw.Stop();
+                                _diag.AppendOpenVpnLog($"REAL_TEST [{p.Name}] attempt {attempt + 1}: HTTP {(int)resp.StatusCode} in {fetchSw.ElapsedMilliseconds} ms");
                                 ok = (int)resp.StatusCode is >= 200 and <= 404;
                                 if (ok)
                                 {
@@ -392,8 +440,9 @@ public sealed class RealTestService
                             {
                                 throw;
                             }
-                            catch
+                            catch (Exception ex)
                             {
+                                _diag.AppendOpenVpnLog($"REAL_TEST [{p.Name}] attempt {attempt + 1} failed: {ex.GetType().Name}: {ex.Message}");
                                 ok = false;
                             }
                         }
@@ -529,6 +578,14 @@ public sealed class RealTestService
         if (!testUnpinged) return true;
         long fiveMinAgo = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 5 * 60 * 1000L;
         return profiles.Any(p => p.LastPingMs <= 0 && p.LastPingTime < fiveMinAgo);
+    }
+
+    [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")]
+    private static extern bool DnsFlushResolverCacheNative();
+
+    private static void FlushWindowsDnsCache()
+    {
+        try { DnsFlushResolverCacheNative(); } catch { }
     }
 
     private void AddTestingUuid(string uuid)

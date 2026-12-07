@@ -1,4 +1,4 @@
-// Minab WebView2 Bridge + Complete Rounded Card Modal Dialogs
+// Shared Minab WebView2 Bridge, Modal Dialogs & Clean Vector Icons
 (function () {
   let reqSeq = 1;
   const pending = new Map();
@@ -60,17 +60,6 @@
     },
   };
 
-  window.MinabToast = function (text) {
-    const root = document.getElementById("toast-root");
-    if (!root || !text) return;
-    const el = document.createElement("div");
-    el.className = "toast-pill";
-    el.textContent = text;
-    root.appendChild(el);
-    setTimeout(() => el.remove(), 2600);
-  };
-
-  const modalRoot = () => document.getElementById("modal-root");
   const esc = (s) =>
     String(s ?? "")
       .replace(/&/g, "&amp;")
@@ -78,28 +67,87 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
 
+  const svg = (inner, size = 15, fill = "none", extra = "") =>
+    `<span class="ico-inline" ${extra}><svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="${fill}" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${inner}</svg></span>`;
+
+  window.MinabIcons = {
+    tune: (s = 16) => svg('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>', s),
+    history: (s = 16) => svg('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>', s),
+    bolt: (s = 15) => svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', s),
+    star: (filled, s = 15) => svg('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', s, filled ? "currentColor" : "none"),
+    edit: (s = 14) => svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>', s),
+    wrench: (s = 16) => svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>', s),
+    sparkles: (s = 15) => svg('<path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>', s),
+    key: (s = 14) => svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>', s),
+    save: (s = 14) => svg('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>', s),
+    share: (s = 14) => svg('<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>', s),
+    shield: (s = 15) => svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', s),
+    signal: (s = 11) => svg('<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20v-12"/>', s),
+    wifi: (s = 14) => svg('<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>', s),
+    globe: (s = 15) => svg('<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>', s),
+    folder: (s = 15) => svg('<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>', s),
+    pkg: (s = 14) => svg('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>', s),
+    sort: (s = 14) => svg('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>', s),
+    trash: (s = 14) => svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', s),
+    copy: (s = 14) => svg('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', s),
+    broom: (s = 15) => svg('<path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/>', s),
+    alert: (s = 15) => svg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>', s),
+    play: (s = 14) => svg('<polygon points="5 3 19 12 5 21 5 3"/>', s),
+    stop: (s = 14) => svg('<rect x="5" y="5" width="14" height="14" rx="2"/>', s),
+    flask: (s = 14) => svg('<path d="M9 3h6"/><path d="M10 3v6l-4.5 7.5A2 2 0 0 0 7.2 19h9.6a2 2 0 0 0 1.7-2.5L14 9V3"/>', s),
+    eye: (s = 15) => svg('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>', s),
+    pin: (s = 15) => svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', s),
+    refresh: (s = 15) => svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', s),
+    help: (s = 15) => svg('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>', s),
+    terminal: (s = 15) => svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>', s),
+    bug: (s = 15) => svg('<rect x="8" y="6" width="8" height="14" rx="4"/><path d="m19 7-3 2"/><path d="m5 7 3 2"/><path d="m19 19-3-2"/><path d="m5 19 3-2"/><path d="M20 13h-4"/><path d="M4 13h4"/><path d="m10 4 1 2"/><path d="m14 4-1 2"/>', s),
+    fastForward: (s = 15) => svg('<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>', s),
+    check: (s = 13) => svg('<polyline points="20 6 9 17 4 12"/>', s),
+    close: (s = 12) => svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', s),
+  };
+
+  window.MinabToast = function (text, ms = 2400) {
+    const host = document.getElementById("toast-root");
+    if (!host) return;
+    const pill = document.createElement("div");
+    pill.className = "toast-pill";
+    pill.textContent = text;
+    host.appendChild(pill);
+    setTimeout(() => {
+      pill.style.opacity = "0";
+      pill.style.transition = "opacity 0.25s";
+      setTimeout(() => pill.remove(), 260);
+    }, ms);
+  };
+
+  const modalRoot = () => document.getElementById("modal-root");
+  const I = window.MinabIcons;
+
   function closeModal() {
     const r = modalRoot();
     r.classList.add("hidden");
     r.innerHTML = "";
   }
 
-  function openModal({ title, bodyHtml, buttonsHtml, onBind }) {
+  function openModal({ title, bodyHtml, buttonsHtml = "", onBind }) {
     const r = modalRoot();
+    r.classList.remove("hidden");
     r.innerHTML = `
-      <div class="modal-card">
+      <div class="modal-card" role="dialog">
         <div class="modal-head">
-          <span>${esc(title)}</span>
-          <button class="btn-icon" id="modal-close-x" title="Close">✕</button>
+          <span>${title}</span>
+          <button class="row-icon-btn" id="dlg-x" aria-label="Close">${I.close(14)}</button>
         </div>
         <div class="modal-body">${bodyHtml}</div>
         ${buttonsHtml ? `<div class="modal-foot">${buttonsHtml}</div>` : ""}
       </div>
     `;
-    r.classList.remove("hidden");
-    document.getElementById("modal-close-x").onclick = closeModal;
-    r.onclick = (e) => { if (e.target === r) closeModal(); };
-    if (onBind) onBind(r, closeModal);
+    r.onclick = (e) => {
+      if (e.target === r) closeModal();
+    };
+    const xBtn = document.getElementById("dlg-x");
+    if (xBtn) xBtn.onclick = closeModal;
+    if (onBind) onBind(r);
   }
 
   const t = (k, f, ...a) => window.MinabI18n.t(k, f, ...a);
@@ -109,7 +157,7 @@
     closeModal,
     openModal,
 
-    confirm({ title, message, positiveText, danger = false, checkboxText = "", onConfirm }) {
+    confirm({ title, message, positiveText, negativeText = "", danger = false, checkboxText = "", onConfirm }) {
       const cbHtml = checkboxText
         ? `<label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;cursor:pointer;">
              <input type="checkbox" id="dlg-opt-cb" style="accent-color:var(--indigo);width:16px;height:16px;" />
@@ -117,10 +165,10 @@
            </label>`
         : "";
       openModal({
-        title,
-        bodyHtml: `<div style="line-height:1.5;white-space:pre-line;">${esc(message)}</div>${cbHtml}`,
+        title: esc(title),
+        bodyHtml: `<div style="line-height:1.55;white-space:pre-line;">${esc(message)}</div>${cbHtml}`,
         buttonsHtml: `
-          <button class="btn btn-outline" id="dlg-cancel">${esc(t("cancel", "Cancel"))}</button>
+          <button class="btn btn-outline" id="dlg-cancel">${esc(negativeText || t("cancel", "Cancel"))}</button>
           <button class="btn ${danger ? "btn-danger-outline" : "btn-primary"}" id="dlg-ok">${esc(positiveText || t("ok", "OK"))}</button>
         `,
         onBind: () => {
@@ -136,7 +184,7 @@
 
     prompt({ title, subtitle = "", initialValue = "", placeholder = "", positiveText = "", onSubmit }) {
       openModal({
-        title,
+        title: esc(title),
         bodyHtml: `
           ${subtitle ? `<div style="color:var(--text-secondary);margin-bottom:8px;">${esc(subtitle)}</div>` : ""}
           <input class="input-box" id="dlg-prompt-input" value="${esc(initialValue)}" placeholder="${esc(placeholder)}" />
@@ -172,12 +220,12 @@
                 ${esc(o.label)}
               </span>
             </span>
-            <span class="action-sheet-sub">${esc(o.sub || (o.value === selectedValue ? "✓" : ""))}</span>
+            <span class="action-sheet-sub">${o.sub ? esc(o.sub) : (o.value === selectedValue ? I.check(14) : "")}</span>
           </button>`
         )
         .join("");
       openModal({
-        title,
+        title: esc(title),
         bodyHtml: `${subtitle ? `<div style="color:var(--text-secondary);margin-bottom:6px;">${esc(subtitle)}</div>` : ""}${listHtml}`,
         buttonsHtml: `<button class="btn btn-outline" id="dlg-cancel">${esc(t("cancel", "Cancel"))}</button>`,
         onBind: (r) => {
@@ -197,19 +245,19 @@
       const hasSaved = !!state?.hasSavedSharedCreds;
       const savedUser = state?.savedSharedUsername || "";
       openModal({
-        title: title || t("minab_configs_login_btn", "Set username & password"),
+        title: esc(title || t("minab_configs_login_btn", "Set username & password")),
         bodyHtml: `
           <div class="scope-box ${isAllWarning ? "scope-amber" : "scope-green"}">${esc(scopeSummary)}</div>
-          <label style="font-size:11px;color:var(--text-secondary);">${esc(t("minab_username", "Username"))}</label>
+          <label style="font-size:11.5px;color:var(--text-secondary);">${esc(t("minab_username", "Username"))}</label>
           <input class="input-box" id="cred-user" value="${esc(initialUser)}" style="margin:4px 0 10px;" />
-          <label style="font-size:11px;color:var(--text-secondary);">${esc(t("minab_password", "Password"))}</label>
-          <div style="position:relative;margin:4px 0 8px;">
+          <label style="font-size:11.5px;color:var(--text-secondary);">${esc(t("minab_password", "Password"))}</label>
+          <div style="position:relative;margin:4px 0 10px;">
             <input class="input-box" id="cred-pass" type="password" />
-            <button type="button" id="cred-eye" class="search-clear" title="${esc(t("minab_toggle_password", "Toggle"))}">👁</button>
+            <button type="button" id="cred-eye" class="search-clear" title="${esc(t("minab_toggle_password", "Toggle"))}">${I.eye(15)}</button>
           </div>
           ${hasSaved ? `<button type="button" class="btn btn-outline btn-sm" id="cred-fill" style="width:100%;margin-bottom:8px;">${esc(t("minab_fill_saved_login", "Use saved: %1$s", savedUser))}</button>` : ""}
           ${showSaveDefault ? `
-            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;margin-top:4px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;margin-top:4px;">
               <input type="checkbox" id="cred-save-def" style="accent-color:var(--indigo);width:16px;height:16px;" />
               <span>${esc(t("minab_creds_save_default", "Save as default for future imports"))}</span>
             </label>` : ""}
@@ -265,7 +313,7 @@
         { mode: 3, label: t("minab_sort_opt_lru", "Recently Used") },
       ];
       openModal({
-        title: t("minab_sort_title", "Sort servers"),
+        title: esc(t("minab_sort_title", "Sort servers")),
         bodyHtml: opts
           .map(
             (o) => `
@@ -273,9 +321,9 @@
             <span style="font-weight:${o.mode === currentMode ? 700 : 500};color:${o.mode === currentMode ? "var(--indigo)" : "var(--text-primary)"};">
               ${esc(o.label)}
             </span>
-            <span>
-              ${o.badge ? `<span style="background:var(--connected-bg);color:var(--connected);padding:2px 7px;border-radius:999px;font-size:9.5px;font-weight:700;margin-inline-end:6px;">${esc(o.badge)}</span>` : ""}
-              ${o.mode === currentMode ? "✓" : ""}
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              ${o.badge ? `<span style="background:var(--connected-bg);color:var(--connected);padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;">${esc(o.badge)}</span>` : ""}
+              ${o.mode === currentMode ? I.check(14) : ""}
             </span>
           </button>`
           )
@@ -297,22 +345,25 @@
     showSmartTools(state, handlers) {
       const m = state.maintenance || {};
       const items = [
-        { id: "redetect", icon: "🌐", title: t("minab_redetect_btn", "Re-detect IP"), sub: t("minab_smart_redetect_sub", "Refresh server countries via IP lookup") },
-        { id: "cleanEmpty", icon: "🧹", title: t("minab_clean_empty_title", "Clean empty groups"), sub: t("minab_smart_clean_empty_sub", "Remove empty auto or manual groups"), badge: (m.emptyAutoCount || 0) + (m.emptyManualCount || 0) },
-        { id: "dedup", icon: "✨", title: t("minab_remove_duplicates", "Remove duplicates"), sub: t("minab_smart_dedup_sub", "Merge duplicates while keeping all groups & stars"), badge: m.duplicateCount || 0 },
-        { id: "dead", icon: "💀", title: t("minab_dead_servers_title", "Never-working servers"), sub: t("minab_smart_dead_sub", "Inspect servers that repeatedly fail tests"), badge: m.deadCount || 0 },
-        { id: "failed", icon: "🗑", title: t("minab_remove_inactive", "Delete failed / inactive"), sub: t("minab_smart_failed_sub", "Clean failed servers without touching untested ones"), badge: m.failedCount || 0 },
-        { id: "categories", icon: "📁", title: t("minab_manage_categories", "Manage categories"), sub: `${(state.categories || []).length} groups` },
+        { id: "redetect", icon: I.globe(16), title: t("minab_redetect_btn", "Re-detect IP"), sub: t("minab_smart_redetect_sub", "Refresh server countries via IP lookup") },
+        { id: "cleanEmpty", icon: I.broom(16), title: t("minab_clean_empty_title", "Clean empty groups"), sub: t("minab_smart_clean_empty_sub", "Remove empty auto or manual groups"), badge: (m.emptyAutoCount || 0) + (m.emptyManualCount || 0) },
+        { id: "dedup", icon: I.sparkles(16), title: t("minab_remove_duplicates", "Remove duplicates"), sub: t("minab_smart_dedup_sub", "Merge duplicates while keeping all groups & stars"), badge: m.duplicateCount || 0 },
+        { id: "dead", icon: I.alert(16), title: t("minab_dead_servers_title", "Never-working servers"), sub: t("minab_smart_dead_sub", "Inspect servers that repeatedly fail tests"), badge: m.deadCount || 0 },
+        { id: "failed", icon: I.trash(16), title: t("minab_remove_inactive", "Delete failed / inactive"), sub: t("minab_smart_failed_sub", "Clean failed servers without touching untested ones"), badge: m.failedCount || 0 },
+        { id: "categories", icon: I.folder(16), title: t("minab_manage_categories", "Manage categories"), sub: `${(state.categories || []).length} groups` },
       ];
       openModal({
-        title: "✨ " + t("minab_smart_tools_title", "Smart Tools"),
+        title: `${I.sparkles(16)} <span>${esc(t("minab_smart_tools_title", "Smart Tools"))}</span>`,
         bodyHtml: items
           .map(
             (it) => `
           <button class="action-sheet-item" data-tool="${it.id}">
-            <div>
-              <div style="font-weight:600;">${it.icon} ${esc(it.title)}</div>
-              <div class="action-sheet-sub">${esc(it.sub)}</div>
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <span style="color:var(--indigo);display:inline-flex;">${it.icon}</span>
+              <div style="min-width:0;">
+                <div style="font-weight:600;">${esc(it.title)}</div>
+                <div class="action-sheet-sub">${esc(it.sub)}</div>
+              </div>
             </div>
             ${it.badge > 0 ? `<span class="pct-pill">${it.badge}</span>` : ""}
           </button>`
@@ -357,8 +408,8 @@
               <div style="display:flex;gap:3px;">
                 <button class="row-icon-btn" data-up="${idx}" title="Up" ${idx === 0 ? "disabled" : ""}>▲</button>
                 <button class="row-icon-btn" data-dn="${idx}" title="Down" ${idx === cats.length - 1 ? "disabled" : ""}>▼</button>
-                <button class="row-icon-btn" data-ren="${esc(c.name)}" title="Rename">✏️</button>
-                <button class="row-icon-btn" data-del="${esc(c.name)}" title="Delete" style="color:var(--danger);">🗑</button>
+                <button class="row-icon-btn" data-ren="${esc(c.name)}" title="Rename">${I.edit(14)}</button>
+                <button class="row-icon-btn" data-del="${esc(c.name)}" title="Delete" style="color:var(--danger);">${I.trash(14)}</button>
               </div>
             </div>`
             )
@@ -435,7 +486,7 @@
       };
 
       openModal({
-        title: t("minab_manage_categories", "Manage categories"),
+        title: esc(t("minab_manage_categories", "Manage categories")),
         bodyHtml: renderBody(),
         buttonsHtml: `<button class="btn btn-outline" id="dlg-close">${esc(t("close", "Close"))}</button>`,
         onBind: () => {
@@ -508,7 +559,7 @@
         checked.clear();
         list.forEach((x) => checked.add(x.uuid));
         openModal({
-          title: t("minab_dead_servers_title", "Never-working servers"),
+          title: esc(t("minab_dead_servers_title", "Never-working servers")),
           bodyHtml: `
             <div class="scope-box scope-green">${esc(t("minab_dead_servers_safe_hint", "Only servers with 0 passes appear here."))}</div>
             <div style="display:flex;gap:6px;margin-bottom:8px;">
@@ -516,7 +567,7 @@
               <button class="chip ${minFails === 3 && minNetworks === 1 ? "selected" : ""}" id="dead-f3">${esc(t("minab_dead_filter_3fails", "3+ fails"))}</button>
               <button class="chip ${minNetworks >= 2 ? "selected" : ""}" id="dead-fnet">${esc(t("minab_dead_filter_2nets", "2+ networks"))}</button>
             </div>
-            <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">
               ${esc(t("minab_dead_found_count", "%1$d persistently failing server(s)", list.length))}
             </div>
             ${
@@ -584,14 +635,14 @@
               ? t("minab_history_all_hidden", "All %1$d saved run(s) had 0 working servers. Turn off the filter above to view them.", netFiltered.length)
               : t("minab_history_empty", "No test history yet"));
         openModal({
-          title: t("minab_history_title", "Test History"),
+          title: esc(t("minab_history_title", "Test History")),
           bodyHtml: `
             ${nets.length > 1 ? `
               <div class="chips-scroll" style="margin-bottom:8px;">
                 <button class="chip ${netFilter === "__all__" ? "selected" : ""}" data-hf="__all__">${esc(t("minab_all_tab", "All"))}</button>
                 ${nets.map((n) => `<button class="chip ${netFilter === n ? "selected" : ""}" data-hf="${esc(n)}">${esc(n)}</button>`).join("")}
               </div>` : ""}
-            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin-bottom:8px;cursor:pointer;color:var(--text-secondary);">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;color:var(--text-secondary);">
               <input type="checkbox" id="hist-hide-zero" ${hideZero ? "checked" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
               <span>${esc(t("minab_history_hide_empty", "Hide runs with 0 working"))}</span>
             </label>
@@ -599,16 +650,16 @@
             ${shown
               .map(
                 (r) => `
-              <div class="card" style="padding:8px 10px;">
+              <div class="card" style="padding:10px 12px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                   <div>
-                    <div style="font-weight:700;font-size:12px;">${r.isRealTest ? "Real Test" : "Ping Test"} · ${esc(r.networkLabel)}</div>
-                    <div style="font-size:10.5px;color:var(--text-secondary);">${new Date(r.TimestampMs || r.timestampMs).toLocaleString()} · ${esc(t("minab_history_summary_fmt", "%1$d working of %2$d tested", r.workingCount, r.testedCount))}</div>
+                    <div style="font-weight:700;font-size:12.5px;">${r.isRealTest ? "Real Test" : "Ping Test"} · ${esc(r.networkLabel)}</div>
+                    <div style="font-size:11px;color:var(--text-secondary);">${new Date(r.TimestampMs || r.timestampMs).toLocaleString()} · ${esc(t("minab_history_summary_fmt", "%1$d working of %2$d tested", r.workingCount, r.testedCount))}</div>
                   </div>
-                  <button class="row-icon-btn" data-hdel="${esc(r.id)}" title="Delete" style="color:var(--danger);">🗑</button>
+                  <button class="row-icon-btn" data-hdel="${esc(r.id)}" title="Delete" style="color:var(--danger);">${I.trash(14)}</button>
                 </div>
                 <div style="display:flex;gap:6px;margin-top:8px;">
-                  <button class="btn btn-outline btn-sm" style="flex:1;" data-hren="${esc(r.networkFingerprint)}" data-hcur="${esc(r.networkLabel)}">✏️ ${esc(t("minab_history_rename_network", "Name network"))}</button>
+                  <button class="btn btn-outline btn-sm" style="flex:1;" data-hren="${esc(r.networkFingerprint)}" data-hcur="${esc(r.networkLabel)}">${I.edit(13)} <span>${esc(t("minab_history_rename_network", "Name network"))}</span></button>
                   <button class="btn btn-outline btn-sm" style="flex:1;" data-happly="${esc(r.id)}">${esc(t("minab_history_apply", "Apply"))}</button>
                   <button class="btn btn-primary btn-sm" style="flex:1;" data-hconn="${esc(r.id)}">${esc(t("minab_history_connect_best", "Connect best"))}</button>
                 </div>
@@ -681,7 +732,7 @@
       const allCats = (state.categories || []).map((c) => c.name).filter((c) => c !== "Uncategorized");
       const chosen = new Set((profile.groups || []).filter((g) => g !== "Uncategorized"));
       openModal({
-        title: t("minab_manage_groups_for_server", "Manage groups"),
+        title: esc(t("minab_manage_groups_for_server", "Manage groups")),
         bodyHtml: `
           <div style="font-weight:600;margin-bottom:8px;">${esc(profile.name)}</div>
           <div style="display:flex;gap:6px;margin-bottom:8px;">

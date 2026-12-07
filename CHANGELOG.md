@@ -2,6 +2,14 @@
 
 All notable changes, newest first. Each GitHub release shows only its own version's notes.
 
+New in v0.9.8.6 — `0.9.8.6-old` & `0.9.8.6-new` Windows builds, OpenVPN HOLD/IPv4/DNS fixes & removal of `All` cap:
+- **Removed `All` Option from Healthy Servers Cap (Android & Windows):** Removed the `All` toggle from *"Healthy servers to find"* in Real Test settings (`1–100` numeric range, legacy `0` resets cleanly to `10`).
+- **Fixed Windows `>HOLD:` Freeze & Duplicate Logs (`OpenVpnManager`):** Proactively sends `state on`, `bytecount 1`, and `hold release` immediately upon connecting to the management socket (eliminating race freezes where OpenVPN sat idle until timeout) and removes duplicate `log on` echoes in `openvpn.log`.
+- **Fixed Windows Real Test False-`Blocked` on Healthy Servers (`RealTestService` & `AppController`):** Flushes Windows DNS cache upon tunnel connection, resolves IPv4-first inside `SocketsHttpHandler` so missing IPv6 routes never stall URL probes, logs probe diagnostics cleanly, and skips background IP/ping refreshes while tests are running.
+- **Two Windows Editions in `v0.9.8.6`:**
+  - `Minab-Windows-Beta-v0.9.8.6-old-x64.zip`: keeps the classic compact UI plus all technical fixes and the `All` removal.
+  - `Minab-Windows-Beta-v0.9.8.6-new-x64.zip`: all technical fixes plus a modern Windows 11 redesign (`Segoe UI Variable` for Latin/numbers with `Vazirmatn` restricted to Persian/Arabic via `unicode-range`, 100% monoline SVG icons replacing color emojis, responsive left sidebar + 2-column desktop Home layout, non-overlapping Real Test card banner, auto-collapsed Real Test settings on start, clear `Connected · Checking…` stage status, unambiguous `Keep running` / `Stop test` cancel prompt buttons, and distinct fresh `Blocked` vs muted restored badges).
+
 New in v0.9.8.5 — Windows OpenVPN multi-port failover, DNS leak protection, Real Test reliability & persistent OpenVPN logs:
 - **Fast Multi-Port Failover on Windows (`OvpnParser`):** Automatically adds `connect-timeout 8`, `connect-retry 2 15`, and `hand-window 15` (or `25` for single-remote configs) when not already specified in the `.ovpn`, preventing OpenVPN 2.6 from stalling the full Real Test wait window on a blocked port in multi-remote configs (such as ProtonVPN `8443`/`443`/`7770`).
 - **Windows DNS Leak & Poisoning Protection (`block-outside-dns`):** Injects `block-outside-dns` in Windows runtime configs (unless `route-nopull` or `block-outside-dns` is already present) so ISP DNS resolvers never race ahead of pushed tunnel DNS.

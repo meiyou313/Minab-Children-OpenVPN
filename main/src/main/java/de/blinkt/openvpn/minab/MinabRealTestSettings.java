@@ -110,7 +110,7 @@ public final class MinabRealTestSettings {
 
     public static int getMaxServers(Context context) {
         int v = prefs(context).getInt(KEY_MAX_SERVERS, RECOMMENDED_MAX_SERVERS);
-        if (v <= ALL_SERVERS) return ALL_SERVERS;
+        if (v <= ALL_SERVERS) return RECOMMENDED_MAX_SERVERS;
         if (v < MIN_MAX_SERVERS) return MIN_MAX_SERVERS;
         if (v > MAX_MAX_SERVERS) return MAX_MAX_SERVERS;
         return v;
@@ -168,7 +168,7 @@ public final class MinabRealTestSettings {
         if (waitSeconds < MIN_WAIT_SECONDS) waitSeconds = MIN_WAIT_SECONDS;
         if (waitSeconds > MAX_WAIT_SECONDS) waitSeconds = MAX_WAIT_SECONDS;
         if (maxServers <= ALL_SERVERS) {
-            maxServers = ALL_SERVERS;
+            maxServers = RECOMMENDED_MAX_SERVERS;
         } else {
             if (maxServers < MIN_MAX_SERVERS) maxServers = MIN_MAX_SERVERS;
             if (maxServers > MAX_MAX_SERVERS) maxServers = MAX_MAX_SERVERS;

@@ -1105,6 +1105,9 @@
     <string name="minab_real_settings_all">All</string>
     <string name="minab_real_cancel_confirm_title">Cancel Real Test?</string>
     <string name="minab_real_cancel_confirm_msg">Stop the running Real Test? Results already tested will be kept.</string>
+    <string name="minab_real_keep_running">Keep running</string>
+    <string name="minab_real_stop_test">Stop test</string>
+    <string name="minab_real_checking_url">Connected · Checking %1$s…</string>
     <string name="minab_real_waiting_network">Waiting for Wi-Fi / Internet…</string>
     <string name="minab_bulk_home_fab_desc">Back to Home</string>
 

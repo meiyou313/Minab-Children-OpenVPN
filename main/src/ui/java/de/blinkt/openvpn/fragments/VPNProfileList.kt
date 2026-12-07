@@ -682,7 +682,8 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
                             context = requireContext(),
                             title = getString(R.string.minab_real_cancel_confirm_title),
                             message = getString(R.string.minab_real_cancel_confirm_msg),
-                            positiveText = getString(R.string.minab_test_cancel_btn),
+                            positiveText = getString(R.string.minab_real_stop_test),
+                            negativeText = getString(R.string.minab_real_keep_running),
                             isDanger = true
                         ) {
                             if (realTestActive) {

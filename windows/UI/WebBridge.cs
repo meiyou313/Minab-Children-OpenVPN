@@ -975,7 +975,7 @@ public sealed class WebBridge
         {
             var val = rtm.GetInt32();
             s.RealTestMaxServers = val <= RealTestSettingsDefaults.AllServers
-                ? RealTestSettingsDefaults.AllServers
+                ? RealTestSettingsDefaults.RecommendedMaxServers
                 : Math.Clamp(val, RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
         }
         if (p.TryGetProperty("realTestUnpinged", out var rtu))

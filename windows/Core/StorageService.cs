@@ -133,7 +133,7 @@ public sealed class StorageService
         s.RealTestWaitSeconds = Math.Clamp(s.RealTestWaitSeconds,
             RealTestSettingsDefaults.MinWaitSeconds, RealTestSettingsDefaults.MaxWaitSeconds);
         s.RealTestMaxServers = s.RealTestMaxServers <= RealTestSettingsDefaults.AllServers
-            ? RealTestSettingsDefaults.AllServers
+            ? RealTestSettingsDefaults.RecommendedMaxServers
             : Math.Clamp(s.RealTestMaxServers, RealTestSettingsDefaults.MinMaxServers, RealTestSettingsDefaults.MaxMaxServers);
         if (string.IsNullOrWhiteSpace(s.RealTestUrl) ||
             (!s.RealTestUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&

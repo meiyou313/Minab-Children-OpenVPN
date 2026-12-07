@@ -2,6 +2,7 @@
 (function () {
   const B = window.MinabBridge;
   const D = window.MinabDialogs;
+  const I = window.MinabIcons;
   const T = (k, f, ...a) => window.MinabI18n.t(k, f, ...a);
   const E = D.esc;
 
@@ -193,7 +194,7 @@
     const inactCnt = list.filter((p) => p.isFailed).length;
 
     const chips = [
-      { key: "__favorites__", label: `★ ${T("minab_favorites_tab", "Favorites")} (${favCnt})` },
+      { key: "__favorites__", label: `${T("minab_favorites_tab", "Favorites")} (${favCnt})`, icon: I.star(true, 12) },
       { key: "__all__", label: `${T("minab_all_tab", "All")} (${list.length})` },
       { key: "__active__", label: `${T("minab_active_tab", "Active")} (${actCnt})` },
       { key: "__inactive__", label: `${T("minab_inactive_tab", "Inactive")} (${inactCnt})` },
@@ -201,17 +202,20 @@
     ];
 
     return `
-      <div class="chips-scroll">
-        ${chips
-          .map(
-            (c) => `
-          <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
-            ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
-            <span>${E(c.label)}</span>
-          </button>`
-          )
-          .join("")}
-        <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
+      <div class="chips-scroll-wrap">
+        <div class="chips-scroll">
+          ${chips
+            .map(
+              (c) => `
+            <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
+              ${c.icon ? `<span style="color:#F59E0B;display:inline-flex;">${c.icon}</span>` : ""}
+              ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
+              <span>${E(c.label)}</span>
+            </button>`
+            )
+            .join("")}
+          <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
+        </div>
       </div>
     `;
   }
@@ -243,9 +247,8 @@
           </div>
           <div class="stepper-ctrl">
             <button class="stepper-btn" id="${prefix}-max-minus">−</button>
-            <span class="stepper-val clickable" id="${prefix}-max-val" title="Click to enter number">${(s.realTestMaxServers ?? 10) <= 0 ? E(T("minab_real_settings_all", "All")) : (s.realTestMaxServers ?? 10)}</span>
+            <span class="stepper-val clickable" id="${prefix}-max-val" title="Click to enter number">${Math.min(100, Math.max(1, (s.realTestMaxServers ?? 0) <= 0 ? 10 : s.realTestMaxServers))}</span>
             <button class="stepper-btn" id="${prefix}-max-plus">+</button>
-            <button class="all-chip-btn ${(s.realTestMaxServers ?? 10) <= 0 ? "active" : ""}" id="${prefix}-max-all">${E(T("minab_real_settings_all", "All"))}</button>
           </div>
         </div>
         <div class="stepper-row">
@@ -289,15 +292,21 @@
       : T("minab_test_panel_real_title", "Real test in progress");
     const foundVal = tp.mode === "real" ? (tp.targetWorking > 0 ? `${tp.working}/${tp.targetWorking}` : String(tp.working || 0)) : String(tp.working || 0);
     const foundLbl = tp.mode === "real" ? T("minab_test_stat_working", "Working") : T("minab_test_stat_responded", "Responded");
-    const detailText = tp.waitingForNetwork
-      ? `📡 ${T("minab_real_waiting_network", "Waiting for Wi-Fi / Internet…")}`
+    const detailHtml = tp.waitingForNetwork
+      ? `${I.wifi(14)} <span>${E(T("minab_real_waiting_network", "Waiting for Wi-Fi / Internet…"))}</span>`
+      : tp.mode === "real" && tp.stage === "checking" && tp.currentName
+      ? `${I.globe(13)} <span>${E(T("minab_real_checking_url", "Connected · Checking %1$s…", tp.detail || shortHost(appState?.settings?.realTestUrl || "https://api.telegram.org/")))}</span>`
       : tp.mode === "real" && tp.currentName
       ? (tp.etaSeconds > 0
-          ? T("minab_test_real_detail_eta", "Testing: %1$s · ~%2$ds left", tp.currentName, tp.etaSeconds)
-          : T("minab_test_real_detail_current", "Testing: %1$s", tp.currentName))
+          ? E(T("minab_test_real_detail_eta", "Testing: %1$s · ~%2$ds left", tp.currentName, tp.etaSeconds))
+          : E(T("minab_test_real_detail_current", "Testing: %1$s", tp.currentName)))
       : tp.currentName
-      ? T("minab_test_ping_detail_latest", "Latest: %1$s (%2$d of %3$d)", tp.currentName, tp.done, tp.total)
-      : tp.detail || "";
+      ? E(T("minab_test_ping_detail_latest", "Latest: %1$s (%2$d of %3$d)", tp.currentName, tp.done, tp.total))
+      : E(tp.detail || "");
+
+    const detailStyle = tp.waitingForNetwork
+      ? "color:var(--busy);font-weight:700;"
+      : (tp.mode === "real" && tp.stage === "checking" ? "color:var(--connected);font-weight:600;" : "");
 
     return `
       <div class="test-panel ${isReal ? "mode-real" : ""}">
@@ -315,7 +324,7 @@
           <div class="test-stat-box"><div class="test-stat-num" style="color:var(--connected);">${foundVal}</div><div class="test-stat-lbl">${E(foundLbl)}</div></div>
         </div>
         <div class="test-foot">
-          <span class="test-detail" style="${tp.waitingForNetwork ? "color:var(--busy);font-weight:700;" : ""}">${E(detailText)}</span>
+          <span class="test-detail" style="${detailStyle}">${detailHtml}</span>
           <button class="btn-cancel-test" id="tp-cancel">${E(T("minab_test_cancel_btn", "Cancel test"))}</button>
         </div>
       </div>`;
@@ -343,7 +352,7 @@
       if (isTesting) {
         haloClass = "halo-testing";
         showSpinner = true;
-      } else if (isActive) {
+      } else if (!appState.testRunning && isActive) {
         if (conn.state === "connected") haloClass = "halo-connected";
         else if (conn.state === "connecting") { haloClass = "halo-connecting"; showSpinner = true; }
         else if (conn.state === "disconnecting") { haloClass = "halo-disconnecting"; showSpinner = true; }
@@ -376,14 +385,14 @@
               <span class="row-groups">[${E((p.groups || []).join(" · "))}]</span>
               ${showBadges ? `
                 <span class="row-badges">
-                  <span class="badge ${pingClass} ${hasPing ? "" : "invisible"}">${hasPing ? `📶 ${E(pingText)}` : "—"}</span>
-                  <span class="badge ${realClass} ${hasReal ? "" : "invisible"}">${hasReal ? `${p.lastRealMs > 0 ? "✓" : "✕"} ${E(realText)}` : "—"}</span>
+                  <span class="badge ${pingClass} ${hasPing ? "" : "invisible"}">${hasPing ? `${I.signal(11)} <span>${E(pingText)}</span>` : "—"}</span>
+                  <span class="badge ${realClass} ${hasReal ? "" : "invisible"}">${hasReal ? `${p.lastRealMs > 0 ? I.check(11) : I.close(10)} <span>${E(realText)}</span>` : "—"}</span>
                 </span>` : ""}
             </div>
           </div>
           <div class="row-actions">
-            <button class="row-icon-btn ${p.isFavorite ? "star-active" : ""}" data-star-uuid="${E(p.uuid)}" title="Favorite">${p.isFavorite ? "★" : "☆"}</button>
-            <button class="row-icon-btn" data-edit-uuid="${E(p.uuid)}" title="${E(T("configure_the_vpn", "Edit"))}">✏️</button>
+            <button class="row-icon-btn ${p.isFavorite ? "star-active" : ""}" data-star-uuid="${E(p.uuid)}" title="Favorite">${I.star(!!p.isFavorite, 15)}</button>
+            <button class="row-icon-btn" data-edit-uuid="${E(p.uuid)}" title="${E(T("configure_the_vpn", "Edit"))}">${I.edit(14)}</button>
           </div>
         </div>`;
     }).join("") + `</div>`;
@@ -401,29 +410,25 @@
     document.getElementById(`${prefix}-wait-minus`).onclick = () => savePatch({ realTestWaitSeconds: Math.max(5, s.realTestWaitSeconds - 1) });
     document.getElementById(`${prefix}-wait-plus`).onclick = () => savePatch({ realTestWaitSeconds: Math.min(45, s.realTestWaitSeconds + 1) });
     document.getElementById(`${prefix}-max-minus`).onclick = () => {
-      const cur = s.realTestMaxServers ?? 10;
-      const next = cur <= 0 ? 100 : cur > 30 ? Math.max(30, cur - 5) : Math.max(1, cur - 1);
+      const cur = (s.realTestMaxServers ?? 0) <= 0 ? 10 : s.realTestMaxServers;
+      const next = cur > 30 ? Math.max(30, cur - 5) : Math.max(1, cur - 1);
       savePatch({ realTestMaxServers: next });
     };
     document.getElementById(`${prefix}-max-plus`).onclick = () => {
-      const cur = s.realTestMaxServers ?? 10;
-      const next = cur <= 0 ? 10 : cur >= 100 ? 0 : cur >= 30 ? Math.min(100, cur + 5) : cur + 1;
+      const cur = (s.realTestMaxServers ?? 0) <= 0 ? 10 : s.realTestMaxServers;
+      const next = cur >= 100 ? 100 : cur >= 30 ? Math.min(100, cur + 5) : cur + 1;
       savePatch({ realTestMaxServers: next });
     };
-    document.getElementById(`${prefix}-max-all`).onclick = () => {
-      const cur = s.realTestMaxServers ?? 10;
-      savePatch({ realTestMaxServers: cur <= 0 ? 10 : 0 });
-    };
     document.getElementById(`${prefix}-max-val`).onclick = () => {
-      const cur = s.realTestMaxServers ?? 10;
+      const cur = (s.realTestMaxServers ?? 0) <= 0 ? 10 : s.realTestMaxServers;
       D.prompt({
         title: T("minab_real_settings_max", "Healthy servers to find"),
-        subtitle: `1–100 (0 = ${T("minab_real_settings_all", "All")})`,
+        subtitle: "1–100",
         initialValue: String(cur),
         onSubmit: (raw) => {
           const parsed = Number.parseInt(raw, 10);
           if (Number.isNaN(parsed)) return;
-          savePatch({ realTestMaxServers: parsed <= 0 ? 0 : Math.min(100, Math.max(1, parsed)) });
+          savePatch({ realTestMaxServers: Math.min(100, Math.max(1, parsed)) });
         },
       });
     };
@@ -462,7 +467,8 @@
           D.confirm({
             title: T("minab_real_cancel_confirm_title", "Cancel Real Test?"),
             message: T("minab_real_cancel_confirm_msg", "Stop the running Real Test? Results already tested will be kept."),
-            positiveText: T("minab_test_cancel_btn", "Cancel test"),
+            positiveText: T("minab_real_stop_test", "Stop test"),
+            negativeText: T("minab_real_keep_running", "Keep running"),
             danger: true,
             onConfirm: () => B.call("cancelTest"),
           });
@@ -502,68 +508,74 @@
     const pingText = conn.state === "connected" && conn.livePingMs ? `${conn.livePingMs} ms` : (conn.state === "connected" ? "Tap to ping" : "—");
 
     el.innerHTML = `
-      ${!appState.isAdmin ? `<div class="banner banner-admin" id="home-admin-banner">🛡️ <span>${E(T("win_admin_banner", "Admin permission required for OpenVPN tunnel"))}</span></div>` : ""}
-      ${updateResult?.updateAvailable ? `<div class="banner banner-update" id="home-update-banner">✨ ${E(T("minab_update_available", "New update %1$s available", updateResult.latestTag))}</div>` : ""}
+      ${!appState.isAdmin ? `<div class="banner banner-admin" id="home-admin-banner">${I.shield(15)} <span>${E(T("win_admin_banner", "Admin permission required for OpenVPN tunnel"))}</span></div>` : ""}
+      ${updateResult?.updateAvailable ? `<div class="banner banner-update" id="home-update-banner">${I.sparkles(15)} <span>${E(T("minab_update_available", "New update %1$s available", updateResult.latestTag))}</span></div>` : ""}
       <div class="memorial-line">${E(T("minab_memorial", "In memory of the 168 innocent children of Minab school"))}</div>
 
-      <div class="connect-wrapper">
-        <div class="card connect-card ${appState.testRunning ? "dimmed" : ""}">
-          <div class="connect-top">
-            <canvas id="home-orb-canvas" width="82" height="82"></canvas>
-            <div class="conn-meta">
-              <div class="conn-kv">
-                <span class="conn-k">${E(T("minab_conn_status", "Status"))}</span>
-                <span class="conn-status-dot ${E(conn.state || "")}"></span>
-                <span class="conn-v" style="font-weight:700;color:${conn.state === "connected" ? "var(--connected)" : conn.state === "connecting" ? "var(--busy)" : conn.state === "disconnecting" ? "var(--disconnecting)" : "var(--text-secondary)"};">${E(statusText)}</span>
+      <div class="home-layout">
+        <div class="home-col-left">
+          <div class="connect-wrapper">
+            <div class="card connect-card ${appState.testRunning ? "testing-active" : ""}">
+              ${appState.testRunning ? `<div class="connect-testing-banner"><span class="spinner indigo"></span><span>${E(T("minab_connect_locked_testing", "Test in progress…"))}</span></div>` : ""}
+              <div class="connect-top">
+                <canvas id="home-orb-canvas" class="${appState.testRunning ? "orb-dimmed" : ""}" width="82" height="82"></canvas>
+                <div class="conn-meta">
+                  <div class="conn-kv">
+                    <span class="conn-k">${E(T("minab_conn_status", "Status"))}</span>
+                    <span class="conn-status-dot ${E(appState.testRunning ? "connecting" : (conn.state || ""))}"></span>
+                    <span class="conn-v" style="font-weight:700;color:${appState.testRunning ? "var(--indigo)" : conn.state === "connected" ? "var(--connected)" : conn.state === "connecting" ? "var(--busy)" : conn.state === "disconnecting" ? "var(--disconnecting)" : "var(--text-secondary)"};">${E(statusText)}</span>
+                  </div>
+                  <div class="conn-kv"><span class="conn-k">${E(T("minab_conn_name", "Server"))}</span><span class="conn-v">${E(activeName)}</span></div>
+                  <div class="conn-kv">
+                    <span class="conn-k">${E(T("minab_conn_ip", "IP"))}</span>
+                    ${ipFlag ? `<img class="chip-flag" src="assets/flags/${E(ipFlag)}.svg" onerror="this.style.display='none'" />` : ""}
+                    <span class="conn-v">${E(ipStr)}</span>
+                  </div>
+                  <div class="conn-kv">
+                    <span class="conn-k">${E(T("minab_conn_ping", "Ping"))}</span>
+                    <button class="conn-ping-btn" id="home-ping-live">${E(pingText)}</button>
+                  </div>
+                </div>
               </div>
-              <div class="conn-kv"><span class="conn-k">${E(T("minab_conn_name", "Server"))}</span><span class="conn-v">${E(activeName)}</span></div>
-              <div class="conn-kv">
-                <span class="conn-k">${E(T("minab_conn_ip", "IP"))}</span>
-                ${ipFlag ? `<img class="chip-flag" src="assets/flags/${E(ipFlag)}.svg" onerror="this.style.display='none'" />` : ""}
-                <span class="conn-v">${E(ipStr)}</span>
-              </div>
-              <div class="conn-kv">
-                <span class="conn-k">${E(T("minab_conn_ping", "Ping"))}</span>
-                <button class="conn-ping-btn" id="home-ping-live">${E(pingText)}</button>
-              </div>
+              ${conn.state === "connected" && !appState.testRunning ? `
+                <div class="live-stats-bar">
+                  <div><div class="live-stat-label">${E(T("minab_session_down", "Down"))}</div><div class="live-stat-val" id="hl-down" style="color:var(--connected);">↓ ${MinabCharts.formatSpeedBps(conn.downBps)}</div></div>
+                  <div><div class="live-stat-label">${E(T("minab_session_up", "Up"))}</div><div class="live-stat-val" id="hl-up" style="color:var(--indigo);">↑ ${MinabCharts.formatSpeedBps(conn.upBps)}</div></div>
+                  <div><div class="live-stat-label">${E(T("minab_session_duration", "Duration"))}</div><div class="live-stat-val" id="hl-dur">${formatDuration(conn.connectedSinceMs)}</div></div>
+                  <div><div class="live-stat-label">${E(T("minab_session_total", "Used"))}</div><div class="live-stat-val" id="hl-tot">${MinabCharts.formatBytes((conn.downBytes || 0) + (conn.upBytes || 0))}</div></div>
+                </div>` : ""}
             </div>
           </div>
-          ${conn.state === "connected" ? `
-            <div class="live-stats-bar">
-              <div><div class="live-stat-label">${E(T("minab_session_down", "Down"))}</div><div class="live-stat-val" id="hl-down" style="color:var(--connected);">↓ ${MinabCharts.formatSpeedBps(conn.downBps)}</div></div>
-              <div><div class="live-stat-label">${E(T("minab_session_up", "Up"))}</div><div class="live-stat-val" id="hl-up" style="color:var(--indigo);">↑ ${MinabCharts.formatSpeedBps(conn.upBps)}</div></div>
-              <div><div class="live-stat-label">${E(T("minab_session_duration", "Duration"))}</div><div class="live-stat-val" id="hl-dur">${formatDuration(conn.connectedSinceMs)}</div></div>
-              <div><div class="live-stat-label">${E(T("minab_session_total", "Used"))}</div><div class="live-stat-val" id="hl-tot">${MinabCharts.formatBytes((conn.downBytes || 0) + (conn.upBytes || 0))}</div></div>
-            </div>` : ""}
+
+          <div class="action-row">
+            <button class="btn btn-primary" id="home-import-btn">+ ${E(T("minab_import_short", "Import"))}</button>
+            <button class="btn btn-outline" id="home-ping-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_test_ping", "Ping test"))}</button>
+            <button class="btn btn-outline" id="home-real-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_real_test", "Real test"))}</button>
+            <button class="btn-icon btn-icon-box" id="home-tune-btn" title="Real test settings">${I.tune(16)}</button>
+            <button class="btn-icon btn-icon-box" id="home-history-btn" title="${E(T("minab_history_title", "Test History"))}">${I.history(16)}</button>
+          </div>
+
+          ${showHomeTune ? buildTunePanelHtml("home") : ""}
+          ${buildTestPanelHtml()}
+
+          <button class="btn btn-outline" id="home-best-btn" style="width:100%;margin-bottom:10px;">${I.bolt(15)} <span>${E(T("minab_best_server", "Connect to best server"))}</span></button>
         </div>
-        ${appState.testRunning ? `<div class="connect-blocker"><span class="connect-blocker-pill">${E(T("minab_connect_locked_testing", "Test in progress…"))}</span></div>` : ""}
-      </div>
 
-      <div class="action-row">
-        <button class="btn btn-primary" id="home-import-btn">+ ${E(T("minab_import_short", "Import"))}</button>
-        <button class="btn btn-outline" id="home-ping-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_test_ping", "Ping test"))}</button>
-        <button class="btn btn-outline" id="home-real-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_real_test", "Real test"))}</button>
-        <button class="btn-icon" id="home-tune-btn" title="Real test settings">⚙️</button>
-        <button class="btn-icon" id="home-history-btn" title="${E(T("minab_history_title", "Test History"))}">🕒</button>
-      </div>
+        <div class="home-col-right">
+          ${buildScopeChipsHtml(homeCat, "home")}
 
-      ${showHomeTune ? buildTunePanelHtml("home") : ""}
-      ${buildTestPanelHtml()}
+          <div class="search-row">
+            <div class="search-wrap">
+              <input class="input-box" id="home-search" value="${E(homeSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
+              ${homeSearch ? `<button class="search-clear" id="home-search-clear">${I.close(13)}</button>` : ""}
+            </div>
+            <button class="btn btn-outline" id="home-sort-btn">${I.sort(14)} <span>${E(sortLabelShort(appState.settings.sortMode))}</span></button>
+            <button class="btn-icon btn-icon-box" id="home-tools-btn" title="${E(T("minab_tools_menu_title", "Server tools"))}">${I.wrench(15)}</button>
+          </div>
 
-      <button class="btn btn-outline" id="home-best-btn" style="width:100%;margin-bottom:8px;">⚡ ${E(T("minab_best_server", "Connect to best server"))}</button>
-
-      ${buildScopeChipsHtml(homeCat, "home")}
-
-      <div class="search-row">
-        <div class="search-wrap">
-          <input class="input-box" id="home-search" value="${E(homeSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
-          ${homeSearch ? `<button class="search-clear" id="home-search-clear">✕</button>` : ""}
+          ${buildServerRowsHtml(rows, false)}
         </div>
-        <button class="btn btn-outline" id="home-sort-btn">⇅ ${E(sortLabelShort(appState.settings.sortMode))}</button>
-        <button class="btn-icon btn-icon-box" id="home-tools-btn" title="${E(T("minab_tools_menu_title", "Server tools"))}">🛠</button>
       </div>
-
-      ${buildServerRowsHtml(rows, false)}
     `;
 
     const canvas = document.getElementById("home-orb-canvas");
@@ -627,13 +639,13 @@
         <div class="action-row" style="margin-bottom:6px;">
           <button class="btn btn-outline btn-sm" id="cfg-ping-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_test_ping", "Ping test"))}</button>
           <button class="btn btn-primary btn-sm" id="cfg-real-btn" ${appState.testRunning ? "disabled" : ""}>${E(T("minab_real_test", "Real test"))}</button>
-          <button class="btn-icon" id="cfg-tune-btn">⚙️</button>
-          <button class="btn-icon" id="cfg-history-btn">🕒</button>
+          <button class="btn-icon btn-icon-box" id="cfg-tune-btn">${I.tune(15)}</button>
+          <button class="btn-icon btn-icon-box" id="cfg-history-btn">${I.history(15)}</button>
         </div>
         <div class="action-row" style="margin-bottom:0;">
-          <button class="btn btn-outline btn-sm" id="cfg-login-btn">🔑 ${E(loginText)}</button>
-          <button class="btn btn-outline btn-sm" id="cfg-backup-btn">💾 ${E(backupText)}</button>
-          <button class="btn btn-outline btn-sm" id="cfg-share-btn">📤 ${E(shareText)}</button>
+          <button class="btn btn-outline btn-sm" id="cfg-login-btn">${I.key(13)} <span>${E(loginText)}</span></button>
+          <button class="btn btn-outline btn-sm" id="cfg-backup-btn">${I.save(13)} <span>${E(backupText)}</span></button>
+          <button class="btn btn-outline btn-sm" id="cfg-share-btn">${I.share(13)} <span>${E(shareText)}</span></button>
         </div>
       </div>
 
@@ -644,7 +656,7 @@
         <div class="selection-bar">
           <div class="selection-top">
             <span>${E(T("minab_configs_selected_count", "%1$d selected", selCount))}</span>
-            <button class="row-icon-btn" id="cfg-clear-sel">✕</button>
+            <button class="row-icon-btn" id="cfg-clear-sel">${I.close(13)}</button>
           </div>
           <div class="selection-btns">
             <button class="btn btn-danger-outline btn-sm" id="cfg-del-sel">${E(T("minab_delete_short", "Delete"))}</button>
@@ -658,10 +670,10 @@
       <div class="search-row">
         <div class="search-wrap">
           <input class="input-box" id="cfg-search" value="${E(configsSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
-          ${configsSearch ? `<button class="search-clear" id="cfg-search-clear">✕</button>` : ""}
+          ${configsSearch ? `<button class="search-clear" id="cfg-search-clear">${I.close(13)}</button>` : ""}
         </div>
         <button class="btn btn-outline" id="cfg-select-all">${E(allDisplayedSelected ? T("minab_deselect_all", "Deselect") : T("minab_select_all", "Select all"))}</button>
-        <button class="btn btn-outline" id="cfg-sort-btn">⇅ ${E(sortLabelShort(appState.settings.sortMode))}</button>
+        <button class="btn btn-outline" id="cfg-sort-btn">${I.sort(14)} <span>${E(sortLabelShort(appState.settings.sortMode))}</span></button>
       </div>
 
       ${buildServerRowsHtml(rows, true)}
@@ -782,22 +794,22 @@
     const conn = appState.connection || {};
     const isActive = conn.activeUuid === prof.uuid && conn.state !== "disconnected";
     const items = [
-      { id: "connect", label: isActive ? "⏹ Disconnect" : `▶ ${T("minab_connect_server", "Connect")}` },
-      { id: "rename", label: `✏️ ${T("win_rename_config", "Rename config")}` },
-      { id: "edit", label: `⚙️ ${T("win_edit_ovpn", "Edit config")}` },
-      { id: "creds", label: `🔑 ${T("minab_configs_login_btn", "Set User/Pass")}` },
-      { id: "groups", label: `📁 ${T("minab_manage_groups_for_server", "Manage groups")}` },
-      { id: "ping", label: `📶 ${T("minab_test_ping", "Ping test")}` },
-      { id: "real", label: `🧪 ${T("minab_real_test_one", "Real test this server")}` },
-      { id: "redetect", label: `🌐 ${T("minab_redetect_btn", "Re-detect IP")}` },
-      { id: "share", label: `📤 ${T("win_export_ovpn", "Share / Export .ovpn")}` },
-      { id: "delete", label: `🗑 ${T("delete", "Delete")}`, danger: true },
+      { id: "connect", icon: isActive ? I.stop(14) : I.play(14), label: isActive ? T("disconnect", "Disconnect") : T("minab_connect_server", "Connect") },
+      { id: "rename", icon: I.edit(14), label: T("win_rename_config", "Rename config") },
+      { id: "edit", icon: I.tune(14), label: T("win_edit_ovpn", "Edit config") },
+      { id: "creds", icon: I.key(14), label: T("minab_configs_login_btn", "Set User/Pass") },
+      { id: "groups", icon: I.folder(14), label: T("minab_manage_groups_for_server", "Manage groups") },
+      { id: "ping", icon: I.signal(14), label: T("minab_test_ping", "Ping test") },
+      { id: "real", icon: I.flask(14), label: T("minab_real_test_one", "Real test this server") },
+      { id: "redetect", icon: I.globe(14), label: T("minab_redetect_btn", "Re-detect IP") },
+      { id: "share", icon: I.share(14), label: T("win_export_ovpn", "Share / Export .ovpn") },
+      { id: "delete", icon: I.trash(14), label: T("delete", "Delete"), danger: true },
     ];
     D.openModal({
-      title: prof.name,
+      title: E(prof.name),
       bodyHtml: items
         .map(
-          (it) => `<button class="action-sheet-item" data-act="${it.id}" style="${it.danger ? "color:var(--danger);" : ""}">${E(it.label)}</button>`
+          (it) => `<button class="action-sheet-item" data-act="${it.id}" style="${it.danger ? "color:var(--danger);" : ""}"><span style="display:inline-flex;align-items:center;gap:10px;"><span>${it.icon}</span><span>${E(it.label)}</span></span></button>`
         )
         .join(""),
       buttonsHtml: `<button class="btn btn-outline" id="dlg-cancel">${E(T("cancel", "Cancel"))}</button>`,
@@ -935,6 +947,8 @@
 
   async function startTest(type, targets) {
     if (!targets || targets.length === 0) return MinabToast(T("minab_no_profiles_in_category", "No servers to test"));
+    showHomeTune = false;
+    showConfigsTune = false;
     testPanel.dismissed = false;
     if (type === "ping") {
       await B.call("startPingTest", { uuids: targets.map((x) => x.uuid) });
@@ -949,6 +963,7 @@
         });
       }
     }
+    renderActiveTab();
   }
 
   function openSmartToolsFor(rows, curCat) {
@@ -1025,7 +1040,7 @@
         <div class="graph-footer">
           <span style="color:var(--text-secondary);font-weight:700;">${E(T("minab_data_total", "Total: %1$s", MinabCharts.formatBytes(graphCache.totalBytes)))}</span>
           <span style="flex:1;text-align:center;" id="gr-sel-detail">${selBucket ? `${E(selBucket.detail)} (${MinabCharts.formatBytes(selBucket.bytes)})` : ""}</span>
-          <button class="btn-icon" id="gr-jump-now" title="Jump to current">⏩</button>
+          <button class="btn-icon" id="gr-jump-now" title="Jump to current">${I.fastForward(15)}</button>
         </div>
       </div>
 
@@ -1110,7 +1125,7 @@
         <div class="setting-row" data-bool="startWithWindows"><div class="setting-info"><div class="setting-title">${E(T("win_start_with_windows", "Start with Windows"))}</div><div class="setting-sub">${E(T("win_start_with_windows_summary", ""))}</div></div>${sw(s.startWithWindows)}</div>
         <div class="setting-row" data-bool="minimizeToTray"><div class="setting-info"><div class="setting-title">${E(T("win_minimize_to_tray", "Minimize to System Tray"))}</div><div class="setting-sub">${E(T("win_minimize_to_tray_summary", ""))}</div></div>${sw(s.minimizeToTray)}</div>
         <div class="setting-row" data-bool="floatingWidgetEnabled"><div class="setting-info"><div class="setting-title">${E(T("win_floating_widget", "Floating Desktop Widget"))}</div><div class="setting-sub">${E(T("win_floating_widget_summary", ""))}</div></div>${sw(s.floatingWidgetEnabled)}</div>
-        <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", ""))}</div></div><span>📌</span></div>
+        <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", ""))}</div></div><span style="color:var(--indigo);">${I.pin(15)}</span></div>
       </div>
 
       <div class="card">
@@ -1127,18 +1142,18 @@
         </div>
         ${advancedOpen ? `
           <div class="setting-row" data-bool="showLogWindow"><div class="setting-info"><div class="setting-title">${E(T("show_log_window", "Show log window on connect"))}</div></div>${sw(s.showLogWindow)}</div>
-          <div class="setting-row" id="set-ovpn-exe"><div class="setting-info"><div class="setting-title">${E(T("win_openvpn_path_title", "OpenVPN Engine Path"))}</div><div class="setting-sub">${E(s.customOpenVpnPath || T("win_openvpn_path_bundled", "Bundled OpenVPN 2.6.23 + Wintun"))}</div></div><span>📁</span></div>
-          <div class="setting-row" id="set-ossl-row"><div class="setting-info"><div class="setting-title">${E(T("osslspeedtest", "OpenSSL Speed Test"))}</div></div><span>⚡</span></div>
-          <div class="setting-row" id="set-data-dir"><div class="setting-info"><div class="setting-title">${E(T("win_open_data_folder", "Open Data Folder"))}</div><div class="setting-sub">${E(T("win_open_data_folder_summary", ""))}</div></div><span>📂</span></div>
+          <div class="setting-row" id="set-ovpn-exe"><div class="setting-info"><div class="setting-title">${E(T("win_openvpn_path_title", "OpenVPN Engine Path"))}</div><div class="setting-sub">${E(s.customOpenVpnPath || T("win_openvpn_path_bundled", "Bundled OpenVPN 2.6.23 + Wintun"))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
+          <div class="setting-row" id="set-ossl-row"><div class="setting-info"><div class="setting-title">${E(T("osslspeedtest", "OpenSSL Speed Test"))}</div></div><span style="color:var(--indigo);">${I.bolt(15)}</span></div>
+          <div class="setting-row" id="set-data-dir"><div class="setting-info"><div class="setting-title">${E(T("win_open_data_folder", "Open Data Folder"))}</div><div class="setting-sub">${E(T("win_open_data_folder_summary", ""))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
         ` : ""}
       </div>
 
       <div class="card">
         <div class="settings-card-title">${E(T("minab_settings_cat_help", "Help & Diagnostics"))}</div>
-        <div class="setting-row" id="set-upd-row"><div class="setting-info"><div class="setting-title">${E(T("minab_check_update", "Check for updates"))}</div><div class="setting-sub">${E(T("minab_check_update_summary", ""))}</div></div><span>↻</span></div>
-        <div class="setting-row" id="set-faq-row"><div class="setting-info"><div class="setting-title">${E(T("faq", "FAQ"))}</div><div class="setting-sub">${E(T("minab_faq_settings_summary", ""))}</div></div><span>?</span></div>
-        <div class="setting-row" id="set-ovpnlog-row"><div class="setting-info"><div class="setting-title">${E(T("openvpn_log", "OpenVPN Log"))}</div><div class="setting-sub">${E(T("minab_openvpn_log_summary", ""))}</div></div><span>📜</span></div>
-        <div class="setting-row" id="set-diag-row"><div class="setting-info"><div class="setting-title">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</div><div class="setting-sub">${E(appState.hasSavedCrash ? T("minab_crash_report_summary_pending", "Crash available") : T("minab_crash_report_summary_clean", "No crashes recorded"))}</div></div><span>🐞</span></div>
+        <div class="setting-row" id="set-upd-row"><div class="setting-info"><div class="setting-title">${E(T("minab_check_update", "Check for updates"))}</div><div class="setting-sub">${E(T("minab_check_update_summary", ""))}</div></div><span style="color:var(--indigo);">${I.refresh(15)}</span></div>
+        <div class="setting-row" id="set-faq-row"><div class="setting-info"><div class="setting-title">${E(T("faq", "FAQ"))}</div><div class="setting-sub">${E(T("minab_faq_settings_summary", ""))}</div></div><span style="color:var(--indigo);">${I.help(15)}</span></div>
+        <div class="setting-row" id="set-ovpnlog-row"><div class="setting-info"><div class="setting-title">${E(T("openvpn_log", "OpenVPN Log"))}</div><div class="setting-sub">${E(T("minab_openvpn_log_summary", ""))}</div></div><span style="color:var(--indigo);">${I.terminal(15)}</span></div>
+        <div class="setting-row" id="set-diag-row"><div class="setting-info"><div class="setting-title">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</div><div class="setting-sub">${E(appState.hasSavedCrash ? T("minab_crash_report_summary_pending", "Crash available") : T("minab_crash_report_summary_clean", "No crashes recorded"))}</div></div><span style="color:var(--indigo);">${I.bug(15)}</span></div>
       </div>
     `;
 
@@ -1321,7 +1336,7 @@
       slot.innerHTML = `
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span id="bi-redetect-label">🌐 ${E(T("minab_import_categorising", "Detecting countries… %1$d / %2$d", redetectProgress.done, redetectProgress.total))}</span>
+            <span id="bi-redetect-label" style="display:inline-flex;align-items:center;gap:6px;">${I.globe(14)} <span>${E(T("minab_import_categorising", "Detecting countries… %1$d / %2$d", redetectProgress.done, redetectProgress.total))}</span></span>
             <button class="btn-cancel-test" id="bi-skip-ip">${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</button>
           </div>
         </div>`;
@@ -1347,7 +1362,7 @@
         : "";
       const groupOptions = [
         { value: "__auto__", label: T("minab_import_category_all", "Auto-detect country by IP"), flag: "globe" },
-        { value: "__new__", label: `+ ${T("minab_import_create_group", "Create new group…")}`, icon: "✨" },
+        { value: "__new__", label: `+ ${T("minab_import_create_group", "Create new group…")}`, iconHtml: I.sparkles(13) },
         ...cats.map((c) => ({ value: c.name, label: c.name, flag: c.flag })),
       ];
       const activeOpt = groupOptions.find((o) => o.value === targetGroup) || groupOptions[0];
@@ -1355,12 +1370,12 @@
       host.innerHTML = `
         <div class="overlay-head">
           <span style="font-weight:700;font-size:15px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
-          <button class="btn-icon" id="ov-close">✕</button>
+          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
         </div>
         <div class="overlay-body with-fab">
           ${lastSummary ? `
             <div class="card" style="border-color:var(--connected);background:var(--connected-bg);">
-              <div style="font-weight:700;color:var(--connected);">✓ ${E(T("minab_bulk_done_title", "Configs added successfully"))}</div>
+              <div style="font-weight:700;color:var(--connected);">${I.check(14)} <span>${E(T("minab_bulk_done_title", "Configs added successfully"))}</span></div>
               <div style="font-size:12px;margin:4px 0 8px;">${E(T("minab_bulk_done_detail", "%1$d imported · %2$d skipped · %3$d failed", lastSummary.imported, lastSummary.skipped, lastSummary.failed))}</div>
               <button class="btn btn-primary btn-sm" id="bi-done-home" style="width:100%;">${E(T("minab_bulk_back_home", "Done · Back to menu"))}</button>
             </div>` : ""}
@@ -1380,14 +1395,14 @@
 
           <div class="card group-highlight-card">
             <div class="group-highlight-head">
-              <span>📁</span>
+              ${I.folder(15)}
               <span>${E(T("minab_import_category", "Group for imported profiles"))}</span>
             </div>
             <div class="minab-select-wrap" id="bi-group-wrap">
               <button type="button" class="minab-select-trigger" id="bi-group-trigger">
                 <span class="minab-select-label">
                   ${activeOpt.flag ? `<img class="chip-flag" src="assets/flags/${E(activeOpt.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
-                  ${activeOpt.icon ? `<span>${activeOpt.icon}</span>` : ""}
+                  ${activeOpt.iconHtml ? activeOpt.iconHtml : ""}
                   <span>${E(activeOpt.label)}</span>
                 </span>
                 <span class="minab-select-chevron">▾</span>
@@ -1397,14 +1412,14 @@
                   <button type="button" class="minab-select-item ${o.value === targetGroup ? "selected" : ""}" data-gval="${E(o.value)}">
                     <span class="minab-select-label">
                       ${o.flag ? `<img class="chip-flag" src="assets/flags/${E(o.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
-                      ${o.icon ? `<span>${o.icon}</span>` : ""}
+                      ${o.iconHtml ? o.iconHtml : ""}
                       <span>${E(o.label)}</span>
                     </span>
-                    <span>${o.value === targetGroup ? "✓" : ""}</span>
+                    <span>${o.value === targetGroup ? I.check(13) : ""}</span>
                   </button>`).join("")}
               </div>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
               <input type="checkbox" id="bi-skip-cb" ${skipIp ? "checked" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
               <span>${E(T("minab_bulk_skip_geoip", "Skip IP detection"))}</span>
             </label>
@@ -1414,8 +1429,8 @@
             <div class="settings-card-title">${E(T("minab_bulk_step_more", "Link import & backup"))}</div>
             <input class="input-box" id="bi-url-inp" value="${E(urlInput)}" placeholder="${E(T("minab_import_url_hint", "Direct URL to .ovpn or .zip"))}" style="margin-bottom:8px;" />
             <div class="action-row" style="margin-bottom:0;">
-              <button class="btn btn-outline btn-sm" id="bi-fetch-url">🌐 ${E(T("minab_fetch_url", "Fetch"))}</button>
-              <button class="btn btn-outline btn-sm" id="bi-restore-btn">📦 ${E(T("minab_restore_backup", "Restore backup"))}</button>
+              <button class="btn btn-outline btn-sm" id="bi-fetch-url">${I.globe(14)} <span>${E(T("minab_fetch_url", "Fetch"))}</span></button>
+              <button class="btn btn-outline btn-sm" id="bi-restore-btn">${I.pkg(14)} <span>${E(T("minab_restore_backup", "Restore backup"))}</span></button>
             </div>
           </div>
 
@@ -1684,7 +1699,7 @@
       host.innerHTML = `
         <div class="overlay-head">
           <span style="font-weight:700;font-size:15px;">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</span>
-          <button class="btn-icon" id="ov-close">✕</button>
+          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
         </div>
         <div class="overlay-body">
           <div class="scope-box scope-green">${E(T("minab_diag_local_only_banner", "100% local & private"))}</div>
@@ -1699,9 +1714,9 @@
           </div>
           <pre class="log-pre" id="diag-log-pre">${E(text)}</pre>
           <div class="action-row" style="margin-top:10px;">
-            <button class="btn btn-primary btn-sm" id="dg-save">💾 ${E(T("minab_diag_download_txt", "Download .txt"))}</button>
-            <button class="btn btn-outline btn-sm" id="dg-copy">📋 ${E(T("minab_diag_copy", "Copy"))}</button>
-            <button class="btn btn-danger-outline btn-sm" id="dg-clr">🗑 ${E(T("minab_crash_clear", "Clear"))}</button>
+            <button class="btn btn-primary btn-sm" id="dg-save">${I.save(14)} <span>${E(T("minab_diag_download_txt", "Download .txt"))}</span></button>
+            <button class="btn btn-outline btn-sm" id="dg-copy">${I.copy(14)} <span>${E(T("minab_diag_copy", "Copy"))}</span></button>
+            <button class="btn btn-danger-outline btn-sm" id="dg-clr">${I.trash(14)} <span>${E(T("minab_crash_clear", "Clear"))}</span></button>
           </div>
         </div>`;
       document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
@@ -1736,18 +1751,18 @@
       <div class="overlay-head">
         <span style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${E(d.name)}</span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button class="btn btn-primary btn-sm" id="ed-save-top">💾 ${E(T("save", "Save"))}</button>
-          <button class="btn-icon" id="ov-close">✕</button>
+          <button class="btn btn-primary btn-sm" id="ed-save-top">${I.save(14)} <span>${E(T("save", "Save"))}</span></button>
+          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
         </div>
       </div>
       <div class="overlay-body">
         <div class="card">
           <div class="settings-card-title">${E(T("basic_settings", "Basic Settings"))}</div>
-          <label style="font-size:11px;color:var(--text-secondary);">${E(T("profilename", "Profile Name"))}</label>
+          <label style="font-size:11.5px;color:var(--text-secondary);">${E(T("profilename", "Profile Name"))}</label>
           <input class="input-box" id="ed-name" value="${E(d.name)}" style="margin:4px 0 8px;" />
-          <label style="font-size:11px;color:var(--text-secondary);">${E(T("minab_username", "Username"))}</label>
+          <label style="font-size:11.5px;color:var(--text-secondary);">${E(T("minab_username", "Username"))}</label>
           <input class="input-box" id="ed-user" value="${E(d.username || "")}" style="margin:4px 0 8px;" />
-          <label style="font-size:11px;color:var(--text-secondary);">${E(T("minab_password", "Password"))}</label>
+          <label style="font-size:11.5px;color:var(--text-secondary);">${E(T("minab_password", "Password"))}</label>
           <input class="input-box" id="ed-pass" type="password" value="${E(d.password || "")}" style="margin:4px 0 4px;" />
         </div>
         <div class="card">
@@ -1755,8 +1770,8 @@
           <textarea class="log-pre" id="ed-raw" style="width:100%;min-height:240px;">${E(d.rawOvpn || "")}</textarea>
         </div>
         <div class="action-row">
-          <button class="btn btn-outline" id="ed-exp">📤 ${E(T("win_export_ovpn", "Export clean .ovpn"))}</button>
-          <button class="btn btn-primary" id="ed-save">💾 ${E(T("save", "Save"))}</button>
+          <button class="btn btn-outline" id="ed-exp">${I.share(14)} <span>${E(T("win_export_ovpn", "Export clean .ovpn"))}</span></button>
+          <button class="btn btn-primary" id="ed-save">${I.save(14)} <span>${E(T("save", "Save"))}</span></button>
         </div>
       </div>`;
     document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
@@ -1885,6 +1900,11 @@
     const sortBtnTxt = document.getElementById("home-sort-btn")?.textContent || "";
     const expectedSort = T("minab_sort_short_real", "Best");
     if (!sortBtnTxt.includes(expectedSort)) return { ok: false, detail: `sort_label_mismatch_${sortBtnTxt}` };
+    if (document.querySelector(".connect-blocker")) return { ok: false, detail: "connect_blocker_still_present" };
+
+    document.getElementById("home-tune-btn")?.click();
+    if (document.getElementById("home-max-all")) return { ok: false, detail: "max_all_still_present" };
+    document.getElementById("home-tune-btn")?.click();
 
     openBulkImportOverlay();
     const biHost = document.getElementById("overlay-host");
@@ -2063,9 +2083,15 @@
     let ok = !bootError && runtimeErrors.length === 0 && !!appState && !!document.getElementById("tab-home")?.innerHTML;
     let detail = ok ? "ui_loaded" : (bootError || runtimeErrors.join("; "));
     if (ok && isSmoke) {
-      const smokeRes = await runExpandedSmokeTest();
-      ok = smokeRes.ok;
-      detail = smokeRes.detail;
+      try {
+        const smokeRes = await runExpandedSmokeTest();
+        ok = smokeRes.ok;
+        detail = smokeRes.detail;
+      } catch (err) {
+        reportClientError(err);
+        ok = false;
+        detail = err?.stack || err?.message || String(err);
+      }
     }
     try { await B.call("smokeReady", { ok, detail }); } catch {}
   }

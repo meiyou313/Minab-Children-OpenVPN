@@ -13,7 +13,6 @@ package de.blinkt.openvpn.minab
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.view.View
 import android.widget.CheckBox
 import android.widget.CompoundButton
@@ -39,8 +38,6 @@ class MinabRealTestSettingsPanel(
         panel.findViewById(R.id.minab_real_settings_wait_value)
     private val maxValue: TextView =
         panel.findViewById(R.id.minab_real_settings_max_value)
-    private val maxAllBtn: TextView? =
-        panel.findViewById(R.id.minab_real_settings_max_all)
     private val urlButton: TextView? =
         panel.findViewById(R.id.minab_real_settings_url_btn)
     private val unpingedCheck: CheckBox =
@@ -61,7 +58,6 @@ class MinabRealTestSettingsPanel(
             ?.setOnClickListener { stepMax(-1) }
         panel.findViewById<ImageButton>(R.id.minab_real_settings_max_plus)
             ?.setOnClickListener { stepMax(1) }
-        maxAllBtn?.setOnClickListener { toggleAllMax() }
         maxValue.setOnClickListener { promptCustomMaxServers() }
         urlButton?.setOnClickListener { showTargetUrlDialog() }
         unpingedCheck.setOnCheckedChangeListener(unpingedListener)
@@ -105,24 +101,7 @@ class MinabRealTestSettingsPanel(
         waitValue.text = appContext.getString(
             R.string.minab_real_settings_wait_value, waitSeconds
         )
-        maxValue.text = if (MinabRealTestSettings.isAllServers(maxServers)) {
-            appContext.getString(R.string.minab_real_settings_all)
-        } else {
-            maxServers.toString()
-        }
-        val allActive = MinabRealTestSettings.isAllServers(maxServers)
-        maxAllBtn?.apply {
-            setBackgroundResource(
-                if (allActive) R.drawable.minab_chip_bg_selected else R.drawable.minab_chip_bg
-            )
-            setTextColor(
-                ContextCompat.getColor(
-                    appContext,
-                    if (allActive) R.color.minab_teal_dark else R.color.minab_chip_text
-                )
-            )
-            setTypeface(typeface, if (allActive) Typeface.BOLD else Typeface.NORMAL)
-        }
+        maxValue.text = maxServers.toString()
         urlButton?.text = MinabRealTestSettings.getShortHostLabel(appContext)
         unpingedCheck.setOnCheckedChangeListener(null)
         unpingedCheck.isChecked =
@@ -182,11 +161,6 @@ class MinabRealTestSettingsPanel(
 
     private fun stepMax(delta: Int) {
         val next = when {
-            MinabRealTestSettings.isAllServers(maxServers) ->
-                if (delta < 0) MinabRealTestSettings.MAX_MAX_SERVERS
-                else MinabRealTestSettings.RECOMMENDED_MAX_SERVERS
-            delta > 0 && maxServers >= MinabRealTestSettings.MAX_MAX_SERVERS ->
-                MinabRealTestSettings.ALL_SERVERS
             delta > 0 && maxServers >= 30 ->
                 (maxServers + 5).coerceAtMost(MinabRealTestSettings.MAX_MAX_SERVERS)
             delta < 0 && maxServers > 30 ->
@@ -203,32 +177,18 @@ class MinabRealTestSettingsPanel(
         refresh()
     }
 
-    private fun toggleAllMax() {
-        maxServers = if (MinabRealTestSettings.isAllServers(maxServers)) {
-            MinabRealTestSettings.RECOMMENDED_MAX_SERVERS
-        } else {
-            MinabRealTestSettings.ALL_SERVERS
-        }
-        save()
-        refresh()
-    }
-
     private fun promptCustomMaxServers() {
         MinabDialogs.showTextInput(
             context = uiContext,
             title = uiContext.getString(R.string.minab_real_settings_max),
-            initialText = if (maxServers <= 0) "0" else maxServers.toString(),
-            hint = "1–100 (0 = ${uiContext.getString(R.string.minab_real_settings_all)})"
+            initialText = maxServers.toString(),
+            hint = "1–100"
         ) { raw ->
             val parsed = raw.trim().toIntOrNull() ?: return@showTextInput
-            maxServers = if (parsed <= 0) {
-                MinabRealTestSettings.ALL_SERVERS
-            } else {
-                parsed.coerceIn(
-                    MinabRealTestSettings.MIN_MAX_SERVERS,
-                    MinabRealTestSettings.MAX_MAX_SERVERS
-                )
-            }
+            maxServers = parsed.coerceIn(
+                MinabRealTestSettings.MIN_MAX_SERVERS,
+                MinabRealTestSettings.MAX_MAX_SERVERS
+            )
             save()
             refresh()
         }
