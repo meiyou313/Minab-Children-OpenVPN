@@ -128,7 +128,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             if (mCheckButton != null) mCheckButton.setEnabled(true);
             if (mProgressRow != null) mProgressRow.setVisibility(View.GONE);
             renderUpdateState(latestTag, available, true);
-            MinabProfileBus.notifyChanged();
+            MinabProfileBus.INSTANCE.notifyChanged();
         });
     }
 
