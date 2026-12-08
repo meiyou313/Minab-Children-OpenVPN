@@ -22,6 +22,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -189,7 +192,31 @@ public class FaqFragment extends Fragment {
         RecyclerView recyclerView = root.findViewById(R.id.faq_recycler_view);
 
         recyclerView.setLayoutManager(new LinearLayoutManager(ctx));
-        Utils.applyInsetListener(recyclerView);
+        final int baseLeft = recyclerView.getPaddingLeft();
+        final int baseTop = recyclerView.getPaddingTop();
+        final int baseRight = recyclerView.getPaddingRight();
+        final int extraBottom = (int) (36f * ctx.getResources().getDisplayMetrics().density);
+        ViewCompat.setOnApplyWindowInsetsListener(recyclerView, (view, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(baseLeft, baseTop, baseRight, insets.bottom + extraBottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        if (recyclerView.isAttachedToWindow()) {
+            ViewCompat.requestApplyInsets(recyclerView);
+        } else {
+            recyclerView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(@NonNull View v) {
+                    v.removeOnAttachStateChangeListener(this);
+                    ViewCompat.requestApplyInsets(v);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(@NonNull View v) {
+                }
+            });
+        }
 
         allBound = FaqViewAdapter.bindAll(ctx, FAQ_ITEMS);
         adapter = new FaqViewAdapter(ctx, null, tag -> {

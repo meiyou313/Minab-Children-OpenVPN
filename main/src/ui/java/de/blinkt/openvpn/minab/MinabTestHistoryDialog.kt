@@ -11,8 +11,12 @@
 package de.blinkt.openvpn.minab
 
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
@@ -26,9 +30,12 @@ import androidx.core.content.ContextCompat
 import de.blinkt.openvpn.R
 import de.blinkt.openvpn.VpnProfile
 import de.blinkt.openvpn.core.ProfileManager
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 object MinabTestHistoryDialog {
 
@@ -225,6 +232,133 @@ object MinabTestHistoryDialog {
         }
     }
 
+    private fun resolvePassedProfiles(
+        context: Context,
+        passed: List<MinabTestHistory.TestItemResult>
+    ): List<VpnProfile> {
+        val profiles = ArrayList<VpnProfile>(passed.size)
+        for (item in passed) {
+            val p = try {
+                ProfileManager.getIfPresent(context, item.uuid)
+            } catch (_: Exception) {
+                null
+            }
+            if (p != null) profiles.add(p)
+        }
+        return profiles
+    }
+
+    private fun showAddWorkingToGroupDialog(
+        context: Context,
+        profiles: List<VpnProfile>
+    ) {
+        val categories = CategoryStore.getOrderedCategories(context)
+            .filter { it != CategoryStore.DEFAULT_CATEGORY }
+        val items = ArrayList<MinabDialogs.ActionItem>(categories.size + 1)
+        for (cat in categories) {
+            items.add(
+                MinabDialogs.ActionItem(
+                    title = cat,
+                    iconRes = R.drawable.ic_baseline_folder_24
+                ) {
+                    applyWorkingToGroup(context, profiles, cat)
+                }
+            )
+        }
+        items.add(
+            MinabDialogs.ActionItem(
+                title = context.getString(R.string.minab_new_category),
+                iconRes = R.drawable.ic_baseline_add_circle_outline_24
+            ) {
+                MinabDialogs.showTextInput(
+                    context = context,
+                    title = context.getString(R.string.minab_new_category),
+                    hint = context.getString(R.string.minab_category_name_hint)
+                ) { name ->
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) {
+                        applyWorkingToGroup(context, profiles, trimmed)
+                    }
+                }
+            }
+        )
+        MinabDialogs.showActionList(
+            context = context,
+            title = context.getString(R.string.minab_add_to_group_title),
+            iconRes = R.drawable.ic_baseline_folder_24,
+            items = items
+        )
+    }
+
+    private fun applyWorkingToGroup(
+        context: Context,
+        profiles: List<VpnProfile>,
+        groupName: String
+    ) {
+        CategoryStore.addCategory(context, groupName)
+        var done = 0
+        for (p in profiles) {
+            p.addToGroup(groupName)
+            ProfileManager.saveProfile(context, p)
+            done++
+        }
+        if (done > 0) {
+            ProfileManager.getInstance(context).saveProfileList(context)
+            MinabProfileBus.notifyChanged()
+        }
+        Toast.makeText(
+            context,
+            context.getString(R.string.minab_added_to_group, done, groupName),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun shareWorkingZip(
+        context: Context,
+        run: MinabTestHistory.TestRunRecord,
+        profiles: List<VpnProfile>
+    ) {
+        val appCtx = context.applicationContext
+        val label = run.networkLabel.ifBlank { "Working" }
+        Executors.newSingleThreadExecutor().execute {
+            var outFile: File? = null
+            var count = 0
+            try {
+                val target = File(
+                    appCtx.cacheDir,
+                    MinabBackup.buildShareZipFileName(MinabBackup.SCOPE_SELECTED, label, profiles.size)
+                )
+                FileOutputStream(target).use { stream ->
+                    count = MinabBackup.writeProfilesZip(appCtx, profiles, stream, MinabBackup.SCOPE_SELECTED, label)
+                }
+                if (count > 0) outFile = target
+            } catch (_: Exception) {
+                outFile = null
+            }
+            val finalFile = outFile
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (finalFile == null) {
+                    Toast.makeText(appCtx, R.string.minab_share_failed, Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                try {
+                    val uri = Uri.parse("content://" + appCtx.packageName + ".FileProvider/" + finalFile.name)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, finalFile.name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(intent, appCtx.getString(R.string.minab_share_zip))
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appCtx.startActivity(chooser)
+                } catch (_: Exception) {
+                    Toast.makeText(appCtx, R.string.minab_share_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun showServersListDialog(
         context: Context,
         run: MinabTestHistory.TestRunRecord,
@@ -235,23 +369,78 @@ object MinabTestHistoryDialog {
             Toast.makeText(context, R.string.minab_history_none_working, Toast.LENGTH_SHORT).show()
             return
         }
-        val items = passed.map { item ->
+        val items = ArrayList<MinabDialogs.ActionItem>(passed.size + 4)
+        val workingProfiles = resolvePassedProfiles(context, passed)
+        if (workingProfiles.isNotEmpty()) {
+            items.add(
+                MinabDialogs.ActionItem(
+                    title = context.getString(R.string.minab_history_add_group_working),
+                    iconRes = R.drawable.ic_baseline_folder_24,
+                    badgeText = "${workingProfiles.size}"
+                ) {
+                    showAddWorkingToGroupDialog(context, workingProfiles)
+                }
+            )
+            items.add(
+                MinabDialogs.ActionItem(
+                    title = context.getString(R.string.minab_history_star_working),
+                    iconRes = R.drawable.minab_star_on,
+                    badgeText = "${workingProfiles.size}"
+                ) {
+                    val updatedFavs = MinabFavorites.getAll(context).toMutableSet()
+                    for (p in workingProfiles) {
+                        updatedFavs.add(p.getUUIDString())
+                    }
+                    MinabFavorites.setAll(context, updatedFavs)
+                    MinabProfileBus.notifyChanged()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.minab_history_starred_toast, workingProfiles.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+            items.add(
+                MinabDialogs.ActionItem(
+                    title = context.getString(R.string.minab_history_share_working),
+                    iconRes = R.drawable.ic_minab_share_small,
+                    badgeText = ".zip"
+                ) {
+                    shareWorkingZip(context, run, workingProfiles)
+                }
+            )
+        }
+        items.add(
             MinabDialogs.ActionItem(
-                title = item.name,
-                iconRes = R.drawable.ic_minab_power,
-                badgeText = "${item.ms} ms"
+                title = context.getString(R.string.minab_history_copy_working),
+                iconRes = R.drawable.ic_minab_history,
+                badgeText = "${passed.size}"
             ) {
-                val p = try {
-                    ProfileManager.getIfPresent(context, item.uuid)
-                } catch (_: Exception) {
-                    null
-                }
-                if (p != null) {
-                    onConnect(p)
-                } else {
-                    Toast.makeText(context, R.string.minab_no_profiles_yet, Toast.LENGTH_SHORT).show()
-                }
+                val summary = passed.joinToString("\n") { "${it.name} (${it.ms} ms)" }
+                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cb?.setPrimaryClip(ClipData.newPlainText("Minab Working Servers", summary))
+                Toast.makeText(context, R.string.minab_diag_copied, Toast.LENGTH_SHORT).show()
             }
+        )
+        for (item in passed) {
+            items.add(
+                MinabDialogs.ActionItem(
+                    title = item.name,
+                    iconRes = R.drawable.ic_minab_power,
+                    badgeText = "${item.ms} ms"
+                ) {
+                    val p = try {
+                        ProfileManager.getIfPresent(context, item.uuid)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (p != null) {
+                        onConnect(p)
+                    } else {
+                        Toast.makeText(context, R.string.minab_no_profiles_yet, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
         }
         MinabDialogs.showActionList(
             context = context,

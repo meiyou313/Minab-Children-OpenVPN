@@ -468,6 +468,20 @@ public sealed class WebBridge
                 return new { isFavorite = _app.Favorites.Contains(uuid) };
             }
 
+            case "setFavoritesBulk":
+            {
+                var uuids = StrList(p, "uuids");
+                bool fav = !p.TryGetProperty("favorite", out var fe) || fe.GetBoolean();
+                foreach (var u in uuids)
+                {
+                    if (string.IsNullOrWhiteSpace(u)) continue;
+                    if (fav) _app.Favorites.Add(u);
+                    else _app.Favorites.Remove(u);
+                }
+                _app.SaveAllProfilesAndMeta();
+                return new { updated = uuids.Count };
+            }
+
             case "renameProfile":
             {
                 var prof = _app.FindProfile(Str(p, "uuid"));
@@ -827,6 +841,10 @@ public sealed class WebBridge
                 _app.Diag.ClearAllLogs();
                 return new { ok = true };
 
+            case "setLogStreamActive":
+                _app.IsLogStreamActive = Bool(p, "active");
+                return new { ok = true };
+
             case "getSavedSharedCreds":
             {
                 var (u, pw) = _app.Storage.LoadSharedCredentials();
@@ -952,6 +970,7 @@ public sealed class WebBridge
         if (p.TryGetProperty("showLogWindow", out var slw)) s.ShowLogWindow = slw.GetBoolean();
         if (p.TryGetProperty("customOpenVpnPath", out var cop)) s.CustomOpenVpnPath = cop.GetString() ?? "";
         if (p.TryGetProperty("minimizeToTray", out var mtt)) s.MinimizeToTray = mtt.GetBoolean();
+        if (p.TryGetProperty("wrapGroupChips", out var wgc)) s.WrapGroupChips = wgc.GetBoolean();
         if (p.TryGetProperty("startWithWindows", out var sww))
         {
             s.StartWithWindows = sww.GetBoolean();

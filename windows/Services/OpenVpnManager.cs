@@ -258,6 +258,9 @@ public sealed class OpenVpnManager : IDisposable
         catch (Exception ex)
         {
             _diag.AppendOpenVpnLog($"ERR: Failed to launch openvpn.exe: {ex.Message}");
+            try { cts.Dispose(); } catch { }
+            lock (_stateLock) { if (_sessionCts == cts) _sessionCts = null; }
+            try { proc.Dispose(); } catch { }
             CleanupSession(mySeq, clearUuid: true, transitionDisconnected: true);
             return;
         }
@@ -267,7 +270,9 @@ public sealed class OpenVpnManager : IDisposable
             if (mySeq != _sessionSeq || _userStopped)
             {
                 KillProcessSafe(proc);
+                if (_sessionCts == cts) _sessionCts = null;
                 CleanupSession(mySeq, clearUuid: true, transitionDisconnected: true);
+                try { cts.Dispose(); } catch { }
                 return;
             }
             _proc = proc;
@@ -275,7 +280,7 @@ public sealed class OpenVpnManager : IDisposable
 
         _ = Task.Run(() => PumpProcessStreamAsync(proc.StandardOutput, mySeq, "OVPN"));
         _ = Task.Run(() => PumpProcessStreamAsync(proc.StandardError, mySeq, "OVPN-ERR"));
-        _ = Task.Run(() => RunManagementLoopAsync(proc, profile, mgmtPort, mySeq, cts.Token));
+        _ = Task.Run(() => RunManagementLoopAsync(proc, profile, mgmtPort, mySeq, cts));
     }
 
     public async Task DisconnectAsync(bool userInitiated = true, bool waitExit = false)
@@ -341,6 +346,10 @@ public sealed class OpenVpnManager : IDisposable
                 {
                     KillProcessSafe(procToStop);
                 }
+                finally
+                {
+                    try { procToStop.Dispose(); } catch { }
+                }
             }
 
             lock (_stateLock)
@@ -392,8 +401,9 @@ public sealed class OpenVpnManager : IDisposable
         VpnProfile profile,
         int mgmtPort,
         long mySeq,
-        CancellationToken ct)
+        CancellationTokenSource sessionCts)
     {
+        var ct = sessionCts.Token;
         TcpClient? client = null;
         bool unexpected = false;
         bool cleanConnectedOnce = false;
@@ -519,7 +529,9 @@ public sealed class OpenVpnManager : IDisposable
         {
             bool wasRealTest = _isRealTestSession;
             bool userStopped = _userStopped;
+            lock (_stateLock) { if (_sessionCts == sessionCts) _sessionCts = null; }
             CleanupSession(mySeq, clearUuid: true, transitionDisconnected: true);
+            try { sessionCts.Dispose(); } catch { }
             if (unexpected && !userStopped && !wasRealTest)
             {
                 UnexpectedDrop?.Invoke(profile.Uuid, cleanConnectedOnce);

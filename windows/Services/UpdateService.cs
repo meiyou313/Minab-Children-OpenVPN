@@ -11,7 +11,7 @@ public sealed class UpdateService
 
     public UpdateService()
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN/0.9.8.3");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN-Windows/0.9.8.7-beta");
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
@@ -25,67 +25,12 @@ public sealed class UpdateService
         {
             var url = $"https://api.github.com/repos/{AppConstants.RepoOwner}/{AppConstants.RepoName}/releases?per_page=8";
             var json = await _http.GetStringAsync(url);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            var res = ParseReleaseArrayJson(json, AppConstants.VersionName);
+            if (!res.Failed)
             {
-                return new UpdateCheckResult { Checked = true, UpdateAvailable = false };
+                _cached = res;
+                _cachedAtMs = now;
             }
-
-            JsonElement bestRelease = default;
-            int[] bestParts = ParseVersion(AppConstants.VersionName);
-            bool foundBest = false;
-
-            foreach (var rel in doc.RootElement.EnumerateArray())
-            {
-                if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
-                var tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-                var parts = ParseVersion(tag);
-                if (!foundBest || CompareVersions(parts, bestParts) > 0)
-                {
-                    bestRelease = rel;
-                    bestParts = parts;
-                    foundBest = true;
-                }
-            }
-
-            if (!foundBest)
-                return new UpdateCheckResult { Checked = true, UpdateAvailable = false };
-
-            var latestTag = bestRelease.TryGetProperty("tag_name", out var tg) ? tg.GetString() ?? "" : "";
-            var releaseUrl = bestRelease.TryGetProperty("html_url", out var hu) ? hu.GetString() ?? AppConstants.ReleasesUrl : AppConstants.ReleasesUrl;
-            var currentParts = ParseVersion(AppConstants.VersionName);
-            bool newer = CompareVersions(bestParts, currentParts) > 0;
-
-            string downloadUrl = releaseUrl;
-            string assetName = string.Empty;
-            if (bestRelease.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var a in assets.EnumerateArray())
-                {
-                    var name = a.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
-                    var dl = a.TryGetProperty("browser_download_url", out var adu) ? adu.GetString() ?? "" : "";
-                    if (name.Contains("Windows", StringComparison.OrdinalIgnoreCase) &&
-                        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        assetName = name;
-                        downloadUrl = dl;
-                        break;
-                    }
-                }
-            }
-
-            var res = new UpdateCheckResult
-            {
-                Checked = true,
-                UpdateAvailable = newer,
-                LatestTag = latestTag,
-                CurrentVersion = AppConstants.VersionName,
-                DownloadUrl = downloadUrl,
-                ReleaseUrl = releaseUrl,
-                AssetName = assetName
-            };
-            _cached = res;
-            _cachedAtMs = now;
             return res;
         }
         catch
@@ -98,6 +43,71 @@ public sealed class UpdateService
                 ReleaseUrl = AppConstants.ReleasesUrl
             };
         }
+    }
+
+    public static UpdateCheckResult ParseReleaseArrayJson(string json, string currentVersion)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            return new UpdateCheckResult { Checked = true, UpdateAvailable = false, CurrentVersion = currentVersion };
+
+        JsonElement bestRelease = default;
+        int[] bestParts = ParseVersion(currentVersion);
+        bool foundBest = false;
+
+        foreach (var rel in doc.RootElement.EnumerateArray())
+        {
+            if (rel.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
+            var tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+            var parts = ParseVersion(tag);
+            if (!foundBest || CompareVersions(parts, bestParts) > 0)
+            {
+                bestRelease = rel;
+                bestParts = parts;
+                foundBest = true;
+            }
+        }
+
+        if (!foundBest)
+            return new UpdateCheckResult { Checked = true, UpdateAvailable = false, CurrentVersion = currentVersion };
+
+        var latestTag = bestRelease.TryGetProperty("tag_name", out var tg) ? tg.GetString() ?? "" : "";
+        var releaseUrl = bestRelease.TryGetProperty("html_url", out var hu) ? hu.GetString() ?? AppConstants.ReleasesUrl : AppConstants.ReleasesUrl;
+        var body = bestRelease.TryGetProperty("body", out var bd) ? (bd.GetString() ?? "").Trim() : string.Empty;
+        var pub = bestRelease.TryGetProperty("published_at", out var pa) ? (pa.GetString() ?? "").Trim() : string.Empty;
+        var currentParts = ParseVersion(currentVersion);
+        bool newer = CompareVersions(bestParts, currentParts) > 0;
+
+        string downloadUrl = releaseUrl;
+        string assetName = string.Empty;
+        if (bestRelease.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in assets.EnumerateArray())
+            {
+                var name = a.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
+                var dl = a.TryGetProperty("browser_download_url", out var adu) ? adu.GetString() ?? "" : "";
+                if (name.Contains("Windows", StringComparison.OrdinalIgnoreCase) &&
+                    name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    assetName = name;
+                    downloadUrl = dl;
+                    break;
+                }
+            }
+        }
+
+        return new UpdateCheckResult
+        {
+            Checked = true,
+            UpdateAvailable = newer,
+            LatestTag = latestTag,
+            CurrentVersion = currentVersion,
+            DownloadUrl = downloadUrl,
+            ReleaseUrl = releaseUrl,
+            AssetName = assetName,
+            ReleaseNotes = body,
+            PublishedAt = pub
+        };
     }
 
     public static int[] ParseVersion(string raw)

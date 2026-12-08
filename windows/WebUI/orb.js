@@ -54,11 +54,38 @@
       this.colorStart = this.startTime;
       this.burstStart = this.startTime;
       this.raf = null;
+      this._destroyed = false;
+      this._lastDrawTime = 0;
+      this._drawnDisabledStatic = false;
+      window.__minabActiveOrbs = (window.__minabActiveOrbs || 0) + 1;
       this.loop = this.loop.bind(this);
+      this._onVisChange = () => {
+        if (!this._destroyed && !document.hidden && this.raf == null) {
+          this.raf = requestAnimationFrame(this.loop);
+        }
+      };
+      document.addEventListener("visibilitychange", this._onVisChange);
       this.raf = requestAnimationFrame(this.loop);
     }
 
+    destroy() {
+      if (this._destroyed) return;
+      this._destroyed = true;
+      if (this.raf != null) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+      }
+      if (this._onVisChange) {
+        document.removeEventListener("visibilitychange", this._onVisChange);
+        this._onVisChange = null;
+      }
+      this.canvas = null;
+      this.ctx = null;
+      window.__minabActiveOrbs = Math.max(0, (window.__minabActiveOrbs || 1) - 1);
+    }
+
     setState(next) {
+      if (this._destroyed) return;
       const targetKey = PALETTES[next] ? next : "disconnected";
       if (targetKey === this.state) return;
       const old = this.state;
@@ -66,6 +93,7 @@
       this.from = JSON.parse(JSON.stringify(this.cur));
       this.colorT = 0;
       this.colorStart = performance.now();
+      this._drawnDisabledStatic = false;
       if (
         (targetKey === "connected" && old !== "connected") ||
         targetKey === "disconnecting"
@@ -73,13 +101,36 @@
         this.burstT = 0;
         this.burstStart = this.colorStart;
       }
+      if (!document.hidden && this.raf == null) {
+        this.raf = requestAnimationFrame(this.loop);
+      }
     }
 
     loop(now) {
-      if (!this.canvas || !this.canvas.isConnected) {
+      if (this._destroyed || !this.canvas || !this.canvas.isConnected) {
+        this.destroy();
+        return;
+      }
+      if (document.hidden) {
+        this.raf = null;
+        return;
+      }
+      if (this.state === "disabled" && this.colorT >= 1 && this.burstT >= 1 && this._drawnDisabledStatic) {
+        this.raf = null;
+        return;
+      }
+      const activeAnim =
+        this.state === "connecting" ||
+        this.state === "disconnecting" ||
+        this.colorT < 1 ||
+        this.burstT < 1;
+      const minDt = activeAnim ? 33 : 66;
+      if (this._lastDrawTime && now - this._lastDrawTime < minDt) {
         this.raf = requestAnimationFrame(this.loop);
         return;
       }
+      this._lastDrawTime = now;
+
       const dpr = window.devicePixelRatio || 1;
       const rect = this.canvas.getBoundingClientRect();
       const size = Math.round((rect.width || 82) * dpr);
@@ -106,6 +157,11 @@
 
       const phase = ((now - this.startTime) % 3200) / 3200;
       this.draw(size / dpr, dpr, phase);
+      if (this.state === "disabled" && this.colorT >= 1 && this.burstT >= 1) {
+        this._drawnDisabledStatic = true;
+        this.raf = null;
+        return;
+      }
       this.raf = requestAnimationFrame(this.loop);
     }
 

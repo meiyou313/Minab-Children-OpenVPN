@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using MinabOpenVPN.Core;
@@ -23,6 +24,7 @@ public sealed class TrayManager : IDisposable
 
     private VpnConnectState _lastIconState = (VpnConnectState)(-1);
     private Icon? _currentDynamicIcon;
+    private Bitmap? _logoBitmap;
 
     public TrayManager(
         AppController app,
@@ -98,30 +100,64 @@ public sealed class TrayManager : IDisposable
         _notifyIcon.Text = tip;
     }
 
+    private Bitmap? GetLogoBitmap()
+    {
+        if (_logoBitmap != null) return _logoBitmap;
+        try
+        {
+            var png = Path.Combine(AppContext.BaseDirectory, "WebUI", "assets", "logo.png");
+            if (File.Exists(png))
+            {
+                using var fs = File.OpenRead(png);
+                _logoBitmap = new Bitmap(fs);
+                return _logoBitmap;
+            }
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "minab.ico");
+            if (File.Exists(ico))
+            {
+                using var icon = new Icon(ico, 32, 32);
+                _logoBitmap = icon.ToBitmap();
+                return _logoBitmap;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     private void UpdateIcon(VpnConnectState state)
     {
-        var (c1, c2) = state switch
-        {
-            VpnConnectState.Connected => (Color.FromArgb(52, 211, 153), Color.FromArgb(5, 150, 105)),
-            VpnConnectState.Connecting => (Color.FromArgb(251, 191, 36), Color.FromArgb(234, 88, 12)),
-            VpnConnectState.Disconnecting => (Color.FromArgb(251, 113, 133), Color.FromArgb(225, 29, 72)),
-            _ => (Color.FromArgb(124, 127, 242), Color.FromArgb(75, 75, 200))
-        };
-
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
-            using var brush = new LinearGradientBrush(new Rectangle(2, 2, 28, 28), c1, c2, 45f);
-            g.FillEllipse(brush, 2, 2, 28, 28);
-            using var rim = new Pen(Color.FromArgb(140, Color.White), 1.6f);
-            g.DrawEllipse(rim, 3, 3, 26, 26);
 
-            // Power glyph
-            using var p = new Pen(Color.White, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(p, 10, 10, 12, 12, -52, 284);
-            g.DrawLine(p, 16, 8, 16, 15);
+            var logo = GetLogoBitmap();
+            if (logo != null)
+            {
+                g.DrawImage(logo, new Rectangle(0, 0, 32, 32));
+            }
+            else
+            {
+                using var brush = new LinearGradientBrush(new Rectangle(2, 2, 28, 28), Color.FromArgb(124, 127, 242), Color.FromArgb(75, 75, 200), 45f);
+                g.FillEllipse(brush, 2, 2, 28, 28);
+            }
+
+            if (state != VpnConnectState.Disconnected)
+            {
+                var dotColor = state switch
+                {
+                    VpnConnectState.Connected => Color.FromArgb(16, 185, 129),
+                    VpnConnectState.Connecting => Color.FromArgb(245, 158, 11),
+                    _ => Color.FromArgb(225, 29, 72)
+                };
+                using var border = new SolidBrush(Color.White);
+                g.FillEllipse(border, 19, 19, 12, 12);
+                using var dot = new SolidBrush(dotColor);
+                g.FillEllipse(dot, 21, 21, 8, 8);
+            }
         }
 
         var hIcon = bmp.GetHicon();
@@ -145,5 +181,6 @@ public sealed class TrayManager : IDisposable
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _currentDynamicIcon?.Dispose();
+        _logoBitmap?.Dispose();
     }
 }

@@ -55,6 +55,19 @@
   let runtimeErrors = [];
   let activeDiagOverlayTab = null;
   let redetectRenderFn = null;
+  let aboutFeaturesOpen = false;
+  let loadedLang = null;
+  let reloadInFlight = null;
+  let reloadQueued = false;
+  let reloadTimer = null;
+  let lastRenderedTestRunning = false;
+  let pendingTestingRaf = false;
+  let updateModalRefresh = null;
+
+  function syncLogStreamState(nextTab) {
+    activeDiagOverlayTab = nextTab;
+    try { B.call("setLogStreamActive", { active: nextTab === "ovpnlog" }).catch(() => {}); } catch {}
+  }
 
   function reportClientError(err) {
     const msg = err?.message || String(err || "Unknown error");
@@ -92,15 +105,30 @@
   }
 
   // --- Theme & Locale ---
-  function applyTheme(themeMode) {
+  function applyTheme(themeMode, animate = false) {
     let dark = false;
     if (themeMode === 2) dark = true;
     else if (themeMode === 0) dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    const next = dark ? "dark" : "light";
+    if (document.documentElement.getAttribute("data-theme") === next) return;
+    const commit = () => document.documentElement.setAttribute("data-theme", next);
+    if (animate && typeof document.startViewTransition === "function") {
+      try {
+        document.startViewTransition(commit);
+        return;
+      } catch {}
+    }
+    if (animate) {
+      document.documentElement.classList.add("theme-transitioning");
+      commit();
+      setTimeout(() => document.documentElement.classList.remove("theme-transitioning"), 230);
+    } else {
+      commit();
+    }
   }
   if (window.matchMedia) {
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      if (appState && appState.settings?.themeMode === 0) applyTheme(0);
+      if (appState && appState.settings?.themeMode === 0) applyTheme(0, true);
     });
   }
 
@@ -201,20 +229,24 @@
       ...cats.map((c) => ({ key: c.name, label: `${c.name} (${c.count})`, flag: c.flag })),
     ];
 
+    const wrap = appState?.settings?.wrapGroupChips !== false;
     return `
-      <div class="chips-scroll-wrap">
-        <div class="chips-scroll">
-          ${chips
-            .map(
-              (c) => `
-            <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
-              ${c.icon ? `<span style="color:#F59E0B;display:inline-flex;">${c.icon}</span>` : ""}
-              ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
-              <span>${E(c.label)}</span>
-            </button>`
-            )
-            .join("")}
-          <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
+      <div class="chips-row-outer">
+        <button type="button" class="chips-wrap-btn ${wrap ? "active" : ""}" id="${targetPrefix}-wrap-btn" title="${E(T("minab_wrap_groups_hint", "Show groups in multiple rows"))}">${I.grid(13)}</button>
+        <div class="chips-scroll-wrap ${wrap ? "" : "fade-end"}">
+          <div class="chips-scroll ${wrap ? "wrapped" : ""}">
+            ${chips
+              .map(
+                (c) => `
+              <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
+                ${c.icon ? `<span style="color:#F59E0B;display:inline-flex;">${c.icon}</span>` : ""}
+                ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
+                <span>${E(c.label)}</span>
+              </button>`
+              )
+              .join("")}
+            <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
+          </div>
         </div>
       </div>
     `;
@@ -556,7 +588,7 @@
           </div>
 
           ${showHomeTune ? buildTunePanelHtml("home") : ""}
-          ${buildTestPanelHtml()}
+          <div id="home-test-slot">${buildTestPanelHtml()}</div>
 
           <button class="btn btn-outline" id="home-best-btn" style="width:100%;margin-bottom:10px;">${I.bolt(15)} <span>${E(T("minab_best_server", "Connect to best server"))}</span></button>
         </div>
@@ -578,6 +610,11 @@
       </div>
     `;
 
+    if (homeOrb) {
+      homeOrb.destroy();
+      homeOrb = null;
+    }
+    lastRenderedTestRunning = !!appState.testRunning;
     const canvas = document.getElementById("home-orb-canvas");
     homeOrb = new window.MinabOrb(canvas);
     homeOrb.setState(appState.testRunning ? "disabled" : conn.state || "disconnected");
@@ -595,10 +632,18 @@
     document.getElementById("home-ping-btn").onclick = () => startTest("ping", rows);
     document.getElementById("home-real-btn").onclick = () => startTest("real", rows);
     document.getElementById("home-tune-btn").onclick = () => { showHomeTune = !showHomeTune; renderHome(); };
-    document.getElementById("home-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState);
+    document.getElementById("home-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState, () => appState?.categories || []);
     document.getElementById("home-best-btn").onclick = () => B.call("connectBest", { uuids: rows.map((r) => r.uuid) });
     document.getElementById("home-sort-btn").onclick = () => D.showSort(appState.settings.sortMode, (m) => B.call("updateSettings", { sortMode: m }).then(reloadState));
     document.getElementById("home-tools-btn").onclick = () => openSmartToolsFor(rows, homeCat);
+    const homeWrapBtn = document.getElementById("home-wrap-btn");
+    if (homeWrapBtn) {
+      homeWrapBtn.onclick = async () => {
+        const next = !(appState?.settings?.wrapGroupChips !== false);
+        appState.settings = await B.call("updateSettings", { wrapGroupChips: next });
+        renderActiveTab();
+      };
+    }
 
     const sInp = document.getElementById("home-search");
     sInp.oninput = (e) => { homeSearch = e.target.value; renderHomePreserveSearchFocus("home-search", sInp.selectionStart); };
@@ -627,7 +672,8 @@
   function renderConfigs() {
     const el = document.getElementById("tab-configs");
     if (!appState) return;
-    const rows = filterAndSort(configsCat, configsSearch, false);
+    lastRenderedTestRunning = !!appState.testRunning;
+    const rows = filterAndSort(configsCat, configsSearch, true);
     const selCount = selectedUuids.size;
     const allDisplayedSelected = rows.length > 0 && rows.every((r) => selectedUuids.has(r.uuid));
     const loginText = selCount > 0 ? T("minab_credentials_for_selected", "Set for (%1$d)", selCount) : T("minab_configs_login_short", "Set User/Pass");
@@ -650,7 +696,7 @@
       </div>
 
       ${showConfigsTune ? buildTunePanelHtml("cfg") : ""}
-      ${buildTestPanelHtml()}
+      <div id="cfg-test-slot">${buildTestPanelHtml()}</div>
 
       ${selCount > 0 ? `
         <div class="selection-bar">
@@ -665,15 +711,18 @@
           </div>
         </div>` : ""}
 
-      ${buildScopeChipsHtml(configsCat, "cfg")}
+      <div class="configs-sticky-bar">
+        ${buildScopeChipsHtml(configsCat, "cfg")}
 
-      <div class="search-row">
-        <div class="search-wrap">
-          <input class="input-box" id="cfg-search" value="${E(configsSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
-          ${configsSearch ? `<button class="search-clear" id="cfg-search-clear">${I.close(13)}</button>` : ""}
+        <div class="search-row" style="margin-bottom:4px;">
+          <div class="search-wrap">
+            <input class="input-box" id="cfg-search" value="${E(configsSearch)}" placeholder="${E(T("minab_search_hint", "Search servers…"))}" />
+            ${configsSearch ? `<button class="search-clear" id="cfg-search-clear">${I.close(13)}</button>` : ""}
+          </div>
+          <button class="btn btn-outline" id="cfg-select-all">${E(allDisplayedSelected ? T("minab_deselect_all", "Deselect") : T("minab_select_all", "Select all"))}</button>
+          <button class="btn btn-outline" id="cfg-sort-btn">${I.sort(14)} <span>${E(sortLabelShort(appState.settings.sortMode))}</span></button>
+          <button class="btn-icon btn-icon-box" id="cfg-tools-btn" title="${E(T("minab_tools_menu_title", "Smart Tools"))}">${I.sparkles(15)}</button>
         </div>
-        <button class="btn btn-outline" id="cfg-select-all">${E(allDisplayedSelected ? T("minab_deselect_all", "Deselect") : T("minab_select_all", "Select all"))}</button>
-        <button class="btn btn-outline" id="cfg-sort-btn">${I.sort(14)} <span>${E(sortLabelShort(appState.settings.sortMode))}</span></button>
       </div>
 
       ${buildServerRowsHtml(rows, true)}
@@ -682,7 +731,16 @@
     document.getElementById("cfg-ping-btn").onclick = () => startTest("ping", targetProfilesForConfigs(rows));
     document.getElementById("cfg-real-btn").onclick = () => startTest("real", targetProfilesForConfigs(rows));
     document.getElementById("cfg-tune-btn").onclick = () => { showConfigsTune = !showConfigsTune; renderConfigs(); };
-    document.getElementById("cfg-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState);
+    document.getElementById("cfg-history-btn").onclick = () => D.showTestHistory((u) => B.call("connect", { uuid: u }), reloadState, () => appState?.categories || []);
+    document.getElementById("cfg-tools-btn").onclick = () => openSmartToolsFor(rows, configsCat);
+    const cfgWrapBtn = document.getElementById("cfg-wrap-btn");
+    if (cfgWrapBtn) {
+      cfgWrapBtn.onclick = async () => {
+        const next = !(appState?.settings?.wrapGroupChips !== false);
+        appState.settings = await B.call("updateSettings", { wrapGroupChips: next });
+        renderActiveTab();
+      };
+    }
     document.getElementById("cfg-login-btn").onclick = () => {
       const targets = targetProfilesForConfigs(rows);
       if (targets.length === 0) return MinabToast(T("minab_no_profiles_in_category", "No configs in this scope"));
@@ -1040,21 +1098,26 @@
         <div class="graph-footer">
           <span style="color:var(--text-secondary);font-weight:700;">${E(T("minab_data_total", "Total: %1$s", MinabCharts.formatBytes(graphCache.totalBytes)))}</span>
           <span style="flex:1;text-align:center;" id="gr-sel-detail">${selBucket ? `${E(selBucket.detail)} (${MinabCharts.formatBytes(selBucket.bytes)})` : ""}</span>
-          <button class="btn-icon" id="gr-jump-now" title="Jump to current">${I.fastForward(15)}</button>
+          <button class="btn btn-outline btn-sm" id="gr-jump-now" title="${E(T("minab_jump_today", "Jump to current period"))}">${I.fastForward(13)} <span>${E(T("minab_today_btn", "Today"))}</span></button>
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px;">
-        <span style="font-weight:700;font-size:13px;">${E(T("minab_live_speed", "Live speed"))}</span>
-        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary);cursor:pointer;">
-          <input type="checkbox" id="gr-log-cb" ${graphLogScale ? "checked" : ""} style="accent-color:var(--indigo);" />
-          <span>${E(T("use_logarithmic_scale", "Logarithmic scale"))}</span>
-        </label>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 2px 10px;">
+        <span style="font-weight:700;font-size:13.5px;">${E(T("minab_live_speed", "Live speed"))}</span>
+        <div style="display:flex;align-items:center;gap:14px;">
+          <span style="font-size:11.5px;color:var(--text-secondary);font-weight:600;">↓ ${E(T("minab_graph_download", "Download"))} · ↑ ${E(T("minab_graph_upload", "Upload"))}</span>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+            <input type="checkbox" id="gr-log-cb" ${graphLogScale ? "checked" : ""} style="accent-color:var(--indigo);" />
+            <span>${E(T("use_logarithmic_scale", "Logarithmic scale"))}</span>
+          </label>
+        </div>
       </div>
 
-      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avgmin", "Minute average"))}</span><span style="font-size:10.5px;color:var(--text-secondary);">↓ Emerald · ↑ Indigo</span></div><canvas class="speed-canvas" id="sc-min1"></canvas></div>
-      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("last5minutes", "Last 5 minutes"))}</span></div><canvas class="speed-canvas" id="sc-min5"></canvas></div>
-      <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avghour", "Hourly average"))}</span></div><canvas class="speed-canvas" id="sc-hour"></canvas></div>
+      <div class="speed-grid">
+        <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("last5minutes", "Last 5 minutes"))}</span></div><canvas class="speed-canvas" id="sc-min5"></canvas></div>
+        <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avgmin", "Minute average"))}</span></div><canvas class="speed-canvas" id="sc-min1"></canvas></div>
+        <div class="card speed-chart-card"><div class="speed-chart-title"><span>${E(T("avghour", "Hourly average"))}</span></div><canvas class="speed-canvas" id="sc-hour"></canvas></div>
+      </div>
     `;
 
     el.querySelectorAll("[data-gp]").forEach((b) => {
@@ -1094,66 +1157,77 @@
     const sw = (on) => `<span class="switch ${on ? "on" : ""}"></span>`;
 
     el.innerHTML = `
-      <div class="card">
-        <div class="settings-card-title">${E(T("minab_appearance_category", "Appearance"))}</div>
-        <div style="font-size:11.5px;font-weight:600;color:var(--text-secondary);">${E(T("minab_theme_title", "Theme"))}</div>
-        <div class="theme-segment">
-          <button class="theme-opt ${s.themeMode === 0 ? "active" : ""}" data-th="0">${E(T("minab_theme_auto_short", "Auto"))}</button>
-          <button class="theme-opt ${s.themeMode === 1 ? "active" : ""}" data-th="1">${E(T("minab_theme_light_short", "Light"))}</button>
-          <button class="theme-opt ${s.themeMode === 2 ? "active" : ""}" data-th="2">${E(T("minab_theme_dark_short", "Dark"))}</button>
-        </div>
-        <div class="setting-row" id="set-lang-row">
-          <div class="setting-info">
-            <div class="setting-title">${E(T("minab_language_title", "Language"))}</div>
-            <div class="setting-sub">${E(langObj.label)}</div>
+      <div class="settings-grid">
+        <div class="card">
+          <div class="settings-card-title">${E(T("minab_appearance_category", "Appearance"))}</div>
+          <div style="font-size:12px;font-weight:600;color:var(--text-secondary);">${E(T("minab_theme_title", "Theme"))}</div>
+          <div class="theme-segment">
+            <button class="theme-opt ${s.themeMode === 0 ? "active" : ""}" data-th="0">${E(T("minab_theme_auto_short", "Auto"))}</button>
+            <button class="theme-opt ${s.themeMode === 1 ? "active" : ""}" data-th="1">${E(T("minab_theme_light_short", "Light"))}</button>
+            <button class="theme-opt ${s.themeMode === 2 ? "active" : ""}" data-th="2">${E(T("minab_theme_dark_short", "Dark"))}</button>
           </div>
-          <img class="chip-flag" src="assets/flags/${E(langObj.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />
+          <div class="setting-row" id="set-lang-row">
+            <div class="setting-info">
+              <div class="setting-title">${E(T("minab_language_title", "Language"))}</div>
+              <div class="setting-sub">${E(langObj.label)}</div>
+            </div>
+            <img class="chip-flag" src="assets/flags/${E(langObj.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />
+          </div>
+          <div class="setting-row" data-bool="wrapGroupChips">
+            <div class="setting-info">
+              <div class="setting-title">${E(T("minab_wrap_groups_title", "Multi-row group chips"))}</div>
+              <div class="setting-sub">${E(T("minab_wrap_groups_hint", "Wrap server groups across multiple rows instead of scrolling"))}</div>
+            </div>
+            ${sw(s.wrapGroupChips !== false)}
+          </div>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="settings-card-title">${E(T("minab_settings_cat_connection", "Connection & Smart VPN"))}</div>
-        <div class="setting-row" id="set-bypass-row">
-          <div class="setting-info"><div class="setting-title">${E(T("win_route_bypass_title", "Route Bypass"))}</div><div class="setting-sub">${(s.bypassRoutes || []).length} rule(s)</div></div>
-          <span>›</span>
+        <div class="card">
+          <div class="settings-card-title">${E(T("minab_settings_cat_privacy", "Network & Privacy"))}</div>
+          <div class="setting-row" data-bool="encryptProfiles"><div class="setting-info"><div class="setting-title">${E(T("encrypt_profiles", "Encrypt saved credentials (DPAPI)"))}</div><div class="setting-sub">${E(T("win_encrypt_profiles_summary", "Protects saved usernames and passwords using Windows user DPAPI"))}</div></div>${sw(s.encryptProfiles)}</div>
+          <div class="setting-row" data-bool="useSystemProxy"><div class="setting-info"><div class="setting-title">${E(T("use_system_proxy", "Use system proxy"))}</div><div class="setting-sub">${E(T("win_use_system_proxy_summary", "Use Windows system HTTP/HTTPS proxy settings during checks"))}</div></div>${sw(s.useSystemProxy)}</div>
+          <div class="setting-row" data-bool="screenOffPause"><div class="setting-info"><div class="setting-title">${E(T("win_sleep_pause_title", "Pause VPN on system sleep"))}</div><div class="setting-sub">${E(T("win_sleep_pause_summary", "Disconnect cleanly before Windows sleeps and reconnect after wake"))}</div></div>${sw(s.screenOffPause)}</div>
         </div>
-        <div class="setting-row" data-bool="autoFailover"><div class="setting-info"><div class="setting-title">${E(T("minab_settings_failover_short", "Auto-failover"))}</div><div class="setting-sub">${E(T("minab_failover_summary", "Switch up to 3 healthy backups on drop"))}</div></div>${sw(s.autoFailover)}</div>
-        <div class="setting-row" data-bool="netChangeReconnect"><div class="setting-info"><div class="setting-title">${E(T("netchange", "Reconnect on network change"))}</div><div class="setting-sub">${E(T("netchange_summary", ""))}</div></div>${sw(s.netChangeReconnect)}</div>
-        <div class="setting-row" data-bool="showSpeedNotification"><div class="setting-info"><div class="setting-title">${E(T("minab_show_speed_notification", "Show speed in Tray tooltip"))}</div><div class="setting-sub">${E(T("minab_show_speed_notification_summary", ""))}</div></div>${sw(s.showSpeedNotification)}</div>
-        <div class="setting-row" id="set-defvpn-row"><div class="setting-info"><div class="setting-title">${E(T("defaultvpn", "Default VPN"))}</div><div class="setting-sub">${E(defProf ? defProf.name : T("minab_settings_default_vpn_none", "Not set"))}</div></div><span>›</span></div>
-        <div class="setting-row" data-bool="keepVpnConnected"><div class="setting-info"><div class="setting-title">${E(T("keep_vpn_connected", "Connect on startup"))}</div><div class="setting-sub">${E(T("keep_vpn_connected_summary", ""))}</div></div>${sw(s.keepVpnConnected)}</div>
-        <div class="setting-row" data-bool="startWithWindows"><div class="setting-info"><div class="setting-title">${E(T("win_start_with_windows", "Start with Windows"))}</div><div class="setting-sub">${E(T("win_start_with_windows_summary", ""))}</div></div>${sw(s.startWithWindows)}</div>
-        <div class="setting-row" data-bool="minimizeToTray"><div class="setting-info"><div class="setting-title">${E(T("win_minimize_to_tray", "Minimize to System Tray"))}</div><div class="setting-sub">${E(T("win_minimize_to_tray_summary", ""))}</div></div>${sw(s.minimizeToTray)}</div>
-        <div class="setting-row" data-bool="floatingWidgetEnabled"><div class="setting-info"><div class="setting-title">${E(T("win_floating_widget", "Floating Desktop Widget"))}</div><div class="setting-sub">${E(T("win_floating_widget_summary", ""))}</div></div>${sw(s.floatingWidgetEnabled)}</div>
-        <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", ""))}</div></div><span style="color:var(--indigo);">${I.pin(15)}</span></div>
-      </div>
 
-      <div class="card">
-        <div class="settings-card-title">${E(T("minab_settings_cat_privacy", "Network & Privacy"))}</div>
-        <div class="setting-row" data-bool="encryptProfiles"><div class="setting-info"><div class="setting-title">${E(T("encrypt_profiles", "Encrypt saved credentials (DPAPI)"))}</div><div class="setting-sub">${E(T("encrypt_profiles_summary", ""))}</div></div>${sw(s.encryptProfiles)}</div>
-        <div class="setting-row" data-bool="useSystemProxy"><div class="setting-info"><div class="setting-title">${E(T("use_system_proxy", "Use system proxy"))}</div><div class="setting-sub">${E(T("use_system_proxy_summary", ""))}</div></div>${sw(s.useSystemProxy)}</div>
-        <div class="setting-row" data-bool="screenOffPause"><div class="setting-info"><div class="setting-title">${E(T("screenoff_title", "Pause VPN on system sleep"))}</div></div>${sw(s.screenOffPause)}</div>
-      </div>
-
-      <div class="card">
-        <div class="setting-row" id="set-adv-toggle" style="border:none;padding:2px 0;">
-          <div class="setting-info"><div class="settings-card-title" style="margin:0;">${E(T("minab_settings_cat_advanced", "Advanced"))}</div><div class="setting-sub">${E(T("minab_settings_cat_advanced_hint", "OpenVPN engine, tools & folders"))}</div></div>
-          <span>${advancedOpen ? "▲" : "▼"}</span>
+        <div class="card">
+          <div class="settings-card-title">${E(T("minab_settings_cat_connection", "Connection & Smart VPN"))}</div>
+          <div class="setting-row" id="set-bypass-row">
+            <div class="setting-info"><div class="setting-title">${E(T("win_route_bypass_title", "Route Bypass (Split Tunneling)"))}</div><div class="setting-sub">${(s.bypassRoutes || []).length} rule(s)</div></div>
+            <span>›</span>
+          </div>
+          <div class="setting-row" data-bool="autoFailover"><div class="setting-info"><div class="setting-title">${E(T("minab_settings_failover_short", "Auto-failover"))}</div><div class="setting-sub">${E(T("minab_failover_summary", "Switch up to 3 healthy backups on drop while Minab is open"))}</div></div>${sw(s.autoFailover)}</div>
+          <div class="setting-row" data-bool="netChangeReconnect"><div class="setting-info"><div class="setting-title">${E(T("netchange", "Reconnect on network change"))}</div><div class="setting-sub">${E(T("win_netchange_summary", "Automatically reconnect when switching between Wi-Fi and Ethernet networks"))}</div></div>${sw(s.netChangeReconnect)}</div>
+          <div class="setting-row" data-bool="showSpeedNotification"><div class="setting-info"><div class="setting-title">${E(T("minab_show_speed_notification", "Show speed in System Tray tooltip"))}</div><div class="setting-sub">${E(T("win_speed_tray_summary", "Display live download and upload speed when hovering the tray icon"))}</div></div>${sw(s.showSpeedNotification)}</div>
+          <div class="setting-row" id="set-defvpn-row"><div class="setting-info"><div class="setting-title">${E(T("defaultvpn", "Default VPN"))}</div><div class="setting-sub">${E(defProf ? defProf.name : T("win_settings_default_vpn_none", "Not set (click to choose)"))}</div></div><span>›</span></div>
+          <div class="setting-row" data-bool="keepVpnConnected"><div class="setting-info"><div class="setting-title">${E(T("keep_vpn_connected", "Connect on startup"))}</div><div class="setting-sub">${E(T("keep_vpn_connected_summary", ""))}</div></div>${sw(s.keepVpnConnected)}</div>
+          <div class="setting-row" data-bool="startWithWindows"><div class="setting-info"><div class="setting-title">${E(T("win_start_with_windows", "Start with Windows"))}</div><div class="setting-sub">${E(T("win_start_with_windows_summary", "Launch Minab OpenVPN automatically at sign-in"))}</div></div>${sw(s.startWithWindows)}</div>
+          <div class="setting-row" data-bool="minimizeToTray"><div class="setting-info"><div class="setting-title">${E(T("win_minimize_to_tray", "Minimize to System Tray"))}</div><div class="setting-sub">${E(T("win_minimize_to_tray_summary", "Keep VPN running quietly in the taskbar tray when closed"))}</div></div>${sw(s.minimizeToTray)}</div>
+          <div class="setting-row" data-bool="floatingWidgetEnabled"><div class="setting-info"><div class="setting-title">${E(T("win_floating_widget", "Floating Desktop Widget"))}</div><div class="setting-sub">${E(T("win_floating_widget_summary", "Show compact always-on-top mini orb & live speed card"))}</div></div>${sw(s.floatingWidgetEnabled)}</div>
+          <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", "Pin Minab OpenVPN launcher icon on your Desktop"))}</div></div><span style="color:var(--indigo);">${I.pin(15)}</span></div>
         </div>
-        ${advancedOpen ? `
-          <div class="setting-row" data-bool="showLogWindow"><div class="setting-info"><div class="setting-title">${E(T("show_log_window", "Show log window on connect"))}</div></div>${sw(s.showLogWindow)}</div>
-          <div class="setting-row" id="set-ovpn-exe"><div class="setting-info"><div class="setting-title">${E(T("win_openvpn_path_title", "OpenVPN Engine Path"))}</div><div class="setting-sub">${E(s.customOpenVpnPath || T("win_openvpn_path_bundled", "Bundled OpenVPN 2.6.23 + Wintun"))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
-          <div class="setting-row" id="set-ossl-row"><div class="setting-info"><div class="setting-title">${E(T("osslspeedtest", "OpenSSL Speed Test"))}</div></div><span style="color:var(--indigo);">${I.bolt(15)}</span></div>
-          <div class="setting-row" id="set-data-dir"><div class="setting-info"><div class="setting-title">${E(T("win_open_data_folder", "Open Data Folder"))}</div><div class="setting-sub">${E(T("win_open_data_folder_summary", ""))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
-        ` : ""}
-      </div>
 
-      <div class="card">
-        <div class="settings-card-title">${E(T("minab_settings_cat_help", "Help & Diagnostics"))}</div>
-        <div class="setting-row" id="set-upd-row"><div class="setting-info"><div class="setting-title">${E(T("minab_check_update", "Check for updates"))}</div><div class="setting-sub">${E(T("minab_check_update_summary", ""))}</div></div><span style="color:var(--indigo);">${I.refresh(15)}</span></div>
-        <div class="setting-row" id="set-faq-row"><div class="setting-info"><div class="setting-title">${E(T("faq", "FAQ"))}</div><div class="setting-sub">${E(T("minab_faq_settings_summary", ""))}</div></div><span style="color:var(--indigo);">${I.help(15)}</span></div>
-        <div class="setting-row" id="set-ovpnlog-row"><div class="setting-info"><div class="setting-title">${E(T("openvpn_log", "OpenVPN Log"))}</div><div class="setting-sub">${E(T("minab_openvpn_log_summary", ""))}</div></div><span style="color:var(--indigo);">${I.terminal(15)}</span></div>
-        <div class="setting-row" id="set-diag-row"><div class="setting-info"><div class="setting-title">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</div><div class="setting-sub">${E(appState.hasSavedCrash ? T("minab_crash_report_summary_pending", "Crash available") : T("minab_crash_report_summary_clean", "No crashes recorded"))}</div></div><span style="color:var(--indigo);">${I.bug(15)}</span></div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="card" style="margin-bottom:0;">
+            <div class="setting-row" id="set-adv-toggle" style="border:none;padding:2px 0;">
+              <div class="setting-info"><div class="settings-card-title" style="margin:0;">${E(T("minab_settings_cat_advanced", "Advanced"))}</div><div class="setting-sub">${E(T("minab_settings_cat_advanced_hint", "OpenVPN engine, tools & folders"))}</div></div>
+              <span>${advancedOpen ? "▲" : "▼"}</span>
+            </div>
+            ${advancedOpen ? `
+              <div class="setting-row" data-bool="showLogWindow"><div class="setting-info"><div class="setting-title">${E(T("show_log_window", "Show log window on connect"))}</div></div>${sw(s.showLogWindow)}</div>
+              <div class="setting-row" id="set-ovpn-exe"><div class="setting-info"><div class="setting-title">${E(T("win_openvpn_path_title", "OpenVPN Engine Path"))}</div><div class="setting-sub">${E(s.customOpenVpnPath || T("win_openvpn_path_bundled", "Bundled OpenVPN 2.6.23 + Wintun"))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
+              <div class="setting-row" id="set-ossl-row"><div class="setting-info"><div class="setting-title">${E(T("osslspeedtest", "OpenSSL Speed Test"))}</div></div><span style="color:var(--indigo);">${I.bolt(15)}</span></div>
+              <div class="setting-row" id="set-data-dir"><div class="setting-info"><div class="setting-title">${E(T("win_open_data_folder", "Open Data Folder"))}</div><div class="setting-sub">${E(T("win_open_data_folder_summary", "Inspect stored configs, test history & diagnostics"))}</div></div><span style="color:var(--indigo);">${I.folder(15)}</span></div>
+            ` : ""}
+          </div>
+
+          <div class="card" style="margin-bottom:0;">
+            <div class="settings-card-title">${E(T("minab_settings_cat_help", "Help & Diagnostics"))}</div>
+            <div class="setting-row" id="set-upd-row"><div class="setting-info"><div class="setting-title">${E(T("minab_check_update", "Check for updates"))}</div><div class="setting-sub">${E(updateResult?.updateAvailable ? T("minab_update_available_short", "Update available: %1$s", updateResult.latestTag) : T("minab_check_update_summary", "Check GitHub for newer Minab releases & changelog"))}</div></div><span style="color:var(--indigo);">${I.refresh(15)}</span></div>
+            <div class="setting-row" id="set-faq-row"><div class="setting-info"><div class="setting-title">${E(T("faq", "FAQ"))}</div><div class="setting-sub">${E(T("minab_faq_settings_summary", "Guides on import, groups, Real Test & troubleshooting"))}</div></div><span style="color:var(--indigo);">${I.help(15)}</span></div>
+            <div class="setting-row" id="set-ovpnlog-row"><div class="setting-info"><div class="setting-title">${E(T("openvpn_log", "OpenVPN Log"))}</div><div class="setting-sub">${E(T("minab_openvpn_log_summary", "Live OpenVPN engine connection events"))}</div></div><span style="color:var(--indigo);">${I.terminal(15)}</span></div>
+            <div class="setting-row" id="set-diag-row"><div class="setting-info"><div class="setting-title">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</div><div class="setting-sub">${E(appState.hasSavedCrash ? T("minab_crash_report_summary_pending", "Crash available · click to inspect") : T("win_crash_report_summary_clean", "No crashes recorded · click to view recent activity log"))}</div></div><span style="color:var(--indigo);">${I.bug(15)}</span></div>
+          </div>
+        </div>
       </div>
     `;
 
@@ -1161,7 +1235,7 @@
       b.onclick = async () => {
         const m = Number(b.getAttribute("data-th"));
         appState.settings = await B.call("updateSettings", { themeMode: m });
-        applyTheme(m);
+        applyTheme(m, true);
         renderSettings();
       };
     });
@@ -1241,7 +1315,14 @@
         });
       };
     }
-    document.getElementById("set-upd-row").onclick = () => triggerUpdateCheck(true);
+    document.getElementById("set-upd-row").onclick = () => {
+      updateModalRefresh = D.showUpdateModal({
+        getState: () => ({ checking: updateChecking, result: updateResult, currentVersion: appState?.appVersion }),
+        onRecheck: () => triggerUpdateCheck(true),
+        onOpenUrl: (url) => B.call("openExternalUrl", { url }),
+      });
+      triggerUpdateCheck(true);
+    };
     document.getElementById("set-faq-row").onclick = openFaqOverlay;
     document.getElementById("set-ovpnlog-row").onclick = () => openDiagnosticsOverlay("ovpnlog");
     document.getElementById("set-diag-row").onclick = () => openDiagnosticsOverlay("overview");
@@ -1251,17 +1332,29 @@
   function renderAbout() {
     const el = document.getElementById("tab-about");
     if (!appState) return;
+    const winFeatures = [
+      T("win_feat_1", "Batch .ovpn & .zip import with automatic GeoIP country detection"),
+      T("win_feat_2", "Unique multi-group server management with Smart Tools deduplication"),
+      T("win_feat_3", "Parallel Ping & end-to-end Real Test with network-aware test history"),
+      T("win_feat_4", "Smart failover across healthy backup servers & clean disconnect guard"),
+      T("win_feat_5", "Live speed analytics & daily / weekly / monthly traffic usage charts"),
+      T("win_feat_6", "Windows route bypass (split tunneling) & DPAPI credential encryption"),
+      T("win_feat_7", "Zero-credential cross-platform backups compatible with Android"),
+      T("win_feat_8", "System Tray integration, Floating Desktop Widget & Local Diagnostics Center"),
+    ];
+    const relNotes = (updateResult?.releaseNotes || "").trim();
+
     el.innerHTML = `
       <div class="card">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <img src="assets/logo.png" style="width:42px;height:42px;border-radius:10px;" />
+        <div style="display:flex;align-items:center;gap:14px;">
+          <img src="assets/logo.png" class="about-logo" />
           <div style="flex:1;">
-            <div style="font-size:15.5px;font-weight:700;">${E(T("app", "Minab OpenVPN"))}</div>
-            <div style="font-size:11px;color:var(--text-secondary);">${E(T("minab_about_subtitle", "Fast, clean OpenVPN client"))}</div>
+            <div style="font-size:17px;font-weight:700;">${E(T("app", "Minab OpenVPN"))}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary);">${E(T("minab_about_subtitle", "Fast, clean OpenVPN client"))}</div>
           </div>
           <span class="pct-pill">v${E(appState.appVersion)}</span>
         </div>
-        <div style="height:1px;background:var(--divider);margin:8px 0;"></div>
+        <div style="height:1px;background:var(--divider);margin:10px 0;"></div>
         <div class="memorial-line">${E(T("minab_memorial", "In memory of 168 children of Minab"))}</div>
       </div>
 
@@ -1270,18 +1363,30 @@
           <span class="settings-card-title" style="margin:0;">${E(T("minab_about_update_card_title", "App updates"))}</span>
           ${updateResult?.latestTag ? `<span class="pct-pill">${E(updateResult.latestTag)}</span>` : ""}
         </div>
-        ${updateChecking ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-secondary);"><span class="spinner indigo"></span><span>${E(T("minab_update_checking", "Checking…"))}</span></div>` : ""}
-        ${updateResult ? `
-          <div style="margin-top:8px;background:var(--stat-bg);padding:8px;border-radius:8px;font-size:11.5px;">
-            ${updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
-          </div>` : ""}
-        ${updateResult?.updateAvailable && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</button>` : ""}
-        <button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${E(T("minab_check_update", "Check for updates"))}</button>
+        ${updateChecking
+          ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);"><span class="spinner indigo"></span><span>${E(T("minab_update_checking", "Checking GitHub for updates…"))}</span></div>`
+          : updateResult
+          ? `
+            <div style="margin-top:8px;background:var(--stat-bg);padding:9px 11px;border-radius:9px;font-size:12px;font-weight:600;color:${updateResult.updateAvailable ? "var(--connected)" : "var(--text-primary)"};">
+              ${updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
+            </div>
+            ${relNotes ? `
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-secondary);margin-top:8px;">${E(T("minab_whats_new", "What's new (%1$s)", updateResult.latestTag || appState.appVersion))}</div>
+              <div class="release-notes-box">${E(relNotes)}</div>` : ""}`
+          : ""}
+        ${!updateChecking && updateResult?.updateAvailable && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${I.download(14)} <span>${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</span></button>` : ""}
+        <button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;" ${updateChecking ? "disabled" : ""}>${E(T("minab_check_update", "Check for updates"))}</button>
       </div>
 
       <div class="card">
-        <div class="settings-card-title">${E(T("minab_about_highlights_title", "Features"))}</div>
-        <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.55;">${E(T("minab_about_highlights_body", ""))}</div>
+        <div class="feat-toggle-head" id="ab-feat-toggle">
+          <span class="settings-card-title" style="margin:0;">${E(T("minab_about_highlights_title", "Features"))}</span>
+          <span style="color:var(--text-secondary);display:inline-flex;transition:transform 0.15s;transform:rotate(${aboutFeaturesOpen ? "180deg" : "0deg"});">${I.chevronDown(16)}</span>
+        </div>
+        ${aboutFeaturesOpen ? `
+          <ul class="feat-list">
+            ${winFeatures.map((f) => `<li class="feat-item"><span style="color:var(--indigo);">${I.check(13)}</span><span>${E(f)}</span></li>`).join("")}
+          </ul>` : ""}
       </div>
 
       <div class="card">
@@ -1290,10 +1395,11 @@
           <button class="btn btn-outline btn-sm" id="ab-gh-btn">${E(T("minab_about_open_github", "GitHub Repository"))}</button>
           <button class="btn btn-outline btn-sm" id="ab-rel-btn">${E(T("minab_about_open_releases", "Releases & Downloads"))}</button>
         </div>
-        <div style="font-size:10.5px;color:var(--text-secondary);">${E(T("minab_about_credits", "GNU GPLv2 open-source."))}</div>
+        <div style="font-size:11px;color:var(--text-secondary);">${E(T("minab_about_credits", "Built on OpenVPN 2.6 (GPLv2). Free, open-source."))}</div>
       </div>
     `;
     document.getElementById("ab-chk-btn").onclick = () => triggerUpdateCheck(true);
+    document.getElementById("ab-feat-toggle").onclick = () => { aboutFeaturesOpen = !aboutFeaturesOpen; renderAbout(); };
     const dl = document.getElementById("ab-dl-btn");
     if (dl) dl.onclick = () => B.call("openExternalUrl", { url: updateResult.downloadUrl });
     document.getElementById("ab-gh-btn").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN" });
@@ -1303,8 +1409,10 @@
   async function triggerUpdateCheck(force) {
     updateChecking = true;
     if (activeTab === "about") renderAbout();
+    if (typeof updateModalRefresh === "function" && document.getElementById("upd-close")) updateModalRefresh();
     updateResult = await B.call("checkUpdates", { force });
     updateChecking = false;
+    if (typeof updateModalRefresh === "function" && document.getElementById("upd-close")) updateModalRefresh();
     renderActiveTab();
   }
 
@@ -1354,7 +1462,7 @@
 
     const draw = () => {
       cleanupDropdownListeners();
-      activeDiagOverlayTab = null;
+      syncLogStreamState(null);
       redetectRenderFn = renderRedetectSlot;
       host.classList.remove("hidden");
       const adminHint = appState?.isAdmin
@@ -1369,8 +1477,10 @@
 
       host.innerHTML = `
         <div class="overlay-head">
-          <span style="font-weight:700;font-size:15px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
-          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          <div class="overlay-head-inner">
+            <span style="font-weight:700;font-size:15.5px;">${E(T("minab_bulk_import_title", "Bulk import"))}</span>
+            <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          </div>
         </div>
         <div class="overlay-body with-fab">
           ${lastSummary ? `
@@ -1514,6 +1624,12 @@
         const pVal = sharedPass;
         await reloadState();
         draw();
+        const showDonePopup = () => {
+          D.showImportSuccessPopup(res, {
+            onGoHome: () => closeBulkOverlay(true),
+            onImportMore: () => {},
+          });
+        };
         if (res.imported > 0 && !uVal && !pVal && res.importedUuids?.length) {
           D.showCredentials({
             title: T("minab_configs_login_btn", "Set username & password"),
@@ -1521,8 +1637,10 @@
             isAllWarning: false,
             targetUuids: res.importedUuids,
             state: appState,
-            onDone: reloadState,
+            onDone: async () => { await reloadState(); showDonePopup(); },
           });
+        } else if (res.imported > 0) {
+          showDonePopup();
         } else if (res.imported === 0 && (res.failed > 0 || res.skipped > 0)) {
           MinabToast(T("minab_bulk_done_detail", "%1$d imported · %2$d skipped · %3$d failed", res.imported, res.skipped, res.failed));
         }
@@ -1643,8 +1761,9 @@
 
     const draw = () => {
       host.classList.remove("hidden");
+      const cleanFaqStr = (s) => String(s || "").replace(/\s*\(\s*✨\s*\)/g, "").replace(/✨/g, "");
       const filtered = items
-        .map((it, idx) => ({ cat: it[0], title: T(it[1], it[1]), body: T(it[2], it[2]), tags: it[3], idx }))
+        .map((it, idx) => ({ cat: it[0], title: cleanFaqStr(T(it[1], it[1])), body: cleanFaqStr(T(it[2], it[2])), tags: it[3], idx }))
         .filter((x) => {
           if (cat !== "all" && x.cat !== cat) return false;
           if (tag && !x.tags.includes(tag)) return false;
@@ -1653,8 +1772,10 @@
         });
       host.innerHTML = `
         <div class="overlay-head">
-          <span style="font-weight:700;font-size:15px;">${E(T("faq", "FAQ"))}</span>
-          <button class="btn-icon" id="ov-close">✕</button>
+          <div class="overlay-head-inner">
+            <span style="font-weight:700;font-size:15.5px;">${E(T("faq", "FAQ"))}</span>
+            <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          </div>
         </div>
         <div class="overlay-body">
           <input class="input-box" id="faq-q" value="${E(q)}" placeholder="${E(T("minab_faq_search_hint", "Search questions or #tags…"))}" style="margin-bottom:8px;" />
@@ -1667,15 +1788,15 @@
               ["trouble", T("minab_faq_cat_troubleshoot", "VPN & Privacy")],
             ].map(([k, l]) => `<button class="chip ${cat === k ? "selected" : ""}" data-fcat="${k}">${E(l)}</button>`).join("")}
           </div>
-          ${tag ? `<div style="margin-bottom:8px;"><button class="chip selected" id="faq-clr-tag">${E(tag)} ✕</button></div>` : ""}
+          ${tag ? `<div style="margin-bottom:8px;"><button class="chip selected" id="faq-clr-tag">${E(tag)} ×</button></div>` : ""}
           ${filtered.map((x) => `
             <div class="faq-card">
               <div class="faq-q" data-fq="${x.idx}"><span>${E(x.title)}</span><span>${expanded.has(x.idx) ? "▲" : "▼"}</span></div>
               ${expanded.has(x.idx) ? `<div class="faq-a">${x.body}<div class="faq-tags">${x.tags.map((tg) => `<span class="faq-tag" data-ftag="${tg}">${tg}</span>`).join("")}</div></div>` : ""}
             </div>`).join("")}
         </div>`;
-      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
-      activeDiagOverlayTab = null;
+      document.getElementById("ov-close").onclick = () => { syncLogStreamState(null); host.classList.add("hidden"); };
+      syncLogStreamState(null);
       const qi = document.getElementById("faq-q");
       qi.oninput = (e) => { q = e.target.value; draw(); const ni = document.getElementById("faq-q"); ni?.focus(); };
       host.querySelectorAll("[data-fcat]").forEach((c) => { c.onclick = () => { cat = c.getAttribute("data-fcat"); draw(); }; });
@@ -1692,14 +1813,17 @@
     const data = await B.call("getDiagnostics");
     const draw = () => {
       host.classList.remove("hidden");
+      const winHowto = T("win_diag_github_howto", "How to report an issue:\n1. Click Download .txt or Copy below.\n2. Open the GitHub Issues link above and describe what happened.\n3. Attach the saved Minab-DebugLog .txt file.");
       const text = tab === "crashes" ? (data.crashes || T("minab_crash_report_empty", "None"))
         : tab === "applog" ? (data.appLog || T("minab_diag_empty_applog", "No events yet"))
         : tab === "ovpnlog" ? (data.ovpnLog || T("minab_diag_empty_ovpnlog", "No OpenVPN logs yet"))
-        : `${data.overview}\n\n${T("minab_diag_github_howto", "")}`;
+        : `${data.overview}\n${winHowto}`;
       host.innerHTML = `
         <div class="overlay-head">
-          <span style="font-weight:700;font-size:15px;">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</span>
-          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          <div class="overlay-head-inner">
+            <span style="font-weight:700;font-size:15.5px;">${E(T("minab_diag_title", "Diagnostics & Debug Logs"))}</span>
+            <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          </div>
         </div>
         <div class="overlay-body">
           <div class="scope-box scope-green">${E(T("minab_diag_local_only_banner", "100% local & private"))}</div>
@@ -1719,8 +1843,8 @@
             <button class="btn btn-danger-outline btn-sm" id="dg-clr">${I.trash(14)} <span>${E(T("minab_crash_clear", "Clear"))}</span></button>
           </div>
         </div>`;
-      document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
-      activeDiagOverlayTab = tab;
+      document.getElementById("ov-close").onclick = () => { syncLogStreamState(null); host.classList.add("hidden"); };
+      syncLogStreamState(tab);
       document.getElementById("diag-gh").onclick = () => B.call("openExternalUrl", { url: "https://github.com/meiyou313/Minab-Children-OpenVPN/issues" });
       host.querySelectorAll("[data-dt]").forEach((b) => { b.onclick = () => { tab = b.getAttribute("data-dt"); draw(); }; });
       document.getElementById("dg-save").onclick = async () => {
@@ -1734,9 +1858,13 @@
       document.getElementById("dg-copy").onclick = () => B.call("copyText", { text }).then(() => MinabToast(T("minab_diag_copied", "Copied")));
       document.getElementById("dg-clr").onclick = () => D.confirm({
         title: T("minab_crash_clear", "Clear log"),
-        message: T("minab_diag_clear_confirm", "Clear crash and breadcrumb logs?"),
+        message: T("minab_diag_clear_confirm", "Clear crash, activity, and OpenVPN logs?"),
         danger: true,
-        onConfirm: async () => { await B.call("clearDiagnostics"); openDiagnosticsOverlay(tab); },
+        onConfirm: async () => {
+          await B.call("clearDiagnostics");
+          MinabToast(T("minab_crash_cleared", "Logs cleared"));
+          await openDiagnosticsOverlay(tab);
+        },
       });
     };
     draw();
@@ -1744,15 +1872,17 @@
 
   async function openEditConfigOverlay(uuid) {
     const host = document.getElementById("overlay-host");
-    activeDiagOverlayTab = null;
+    syncLogStreamState(null);
     const d = await B.call("getProfileDetail", { uuid });
     host.classList.remove("hidden");
     host.innerHTML = `
       <div class="overlay-head">
-        <span style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${E(d.name)}</span>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button class="btn btn-primary btn-sm" id="ed-save-top">${I.save(14)} <span>${E(T("save", "Save"))}</span></button>
-          <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+        <div class="overlay-head-inner">
+          <span style="font-weight:700;font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${E(d.name)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button class="btn btn-primary btn-sm" id="ed-save-top">${I.save(14)} <span>${E(T("save", "Save"))}</span></button>
+            <button class="btn-icon" id="ov-close">${I.close(14)}</button>
+          </div>
         </div>
       </div>
       <div class="overlay-body">
@@ -1801,6 +1931,10 @@
 
   // --- NAVIGATION & BOOT ---
   function switchTab(tab) {
+    if (tab !== "home" && homeOrb) {
+      homeOrb.destroy();
+      homeOrb = null;
+    }
     activeTab = tab;
     document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === tab));
     document.querySelectorAll(".tab-page").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
@@ -1818,10 +1952,37 @@
   }
 
   async function reloadState() {
-    appState = await B.call("getState");
-    applyTheme(appState.settings?.themeMode ?? 0);
-    await window.MinabI18n.setLanguage(appState.settings?.language ?? "system");
-    renderActiveTab();
+    if (reloadInFlight) {
+      reloadQueued = true;
+      return reloadInFlight;
+    }
+    reloadInFlight = (async () => {
+      try {
+        appState = await B.call("getState");
+        applyTheme(appState.settings?.themeMode ?? 0, false);
+        const targetLang = appState.settings?.language ?? "system";
+        if (targetLang !== loadedLang) {
+          loadedLang = targetLang;
+          await window.MinabI18n.setLanguage(targetLang);
+        }
+        renderActiveTab();
+      } finally {
+        reloadInFlight = null;
+        if (reloadQueued) {
+          reloadQueued = false;
+          scheduleReloadState();
+        }
+      }
+    })();
+    return reloadInFlight;
+  }
+
+  function scheduleReloadState() {
+    if (reloadTimer) return;
+    reloadTimer = setTimeout(() => {
+      reloadTimer = null;
+      reloadState();
+    }, 220);
   }
 
   function buildStoredZipBytes(entryName, contentBytes) {
@@ -1906,6 +2067,20 @@
     if (document.getElementById("home-max-all")) return { ok: false, detail: "max_all_still_present" };
     document.getElementById("home-tune-btn")?.click();
 
+    // Stress-test orb lifecycle: 50 Home re-renders must leave exactly 1 active MinabOrb
+    for (let k = 0; k < 50; k++) renderHome();
+    if (window.__minabActiveOrbs !== 1) {
+      return { ok: false, detail: `orb_leak_count_${window.__minabActiveOrbs}` };
+    }
+
+    // Verify Features accordion in About
+    switchTab("about");
+    document.getElementById("ab-feat-toggle")?.click();
+    if (document.querySelectorAll(".feat-item").length === 0) {
+      return { ok: false, detail: "about_features_failed_expand" };
+    }
+    switchTab("home");
+
     openBulkImportOverlay();
     const biHost = document.getElementById("overlay-host");
     if (biHost.querySelector("select")) return { ok: false, detail: "native_select_still_present" };
@@ -1968,11 +2143,14 @@
 
     document.getElementById("ov-close")?.click();
     switchTab("home");
+    if (window.__minabActiveOrbs !== 1) {
+      return { ok: false, detail: `final_orb_count_${window.__minabActiveOrbs}` };
+    }
 
     if (runtimeErrors.length > 0) {
       return { ok: false, detail: `runtime_errors=${runtimeErrors.join("; ")}` };
     }
-    return { ok: true, detail: `zipBytes=${zipBytes.length},imported=${dropRes.imported}` };
+    return { ok: true, detail: `zipBytes=${zipBytes.length},imported=${dropRes.imported},orbs=${window.__minabActiveOrbs}` };
   }
 
   async function init() {
@@ -1984,11 +2162,11 @@
     });
     document.getElementById("btn-top-import").onclick = openBulkImportOverlay;
     document.getElementById("btn-top-smart").onclick = () => {
-      const rows = filterAndSort(configsCat, configsSearch, false);
+      const rows = filterAndSort(configsCat, configsSearch, true);
       openSmartToolsFor(rows, configsCat);
     };
 
-    B.on("profilesChanged", reloadState);
+    B.on("profilesChanged", scheduleReloadState);
     B.on("ipUpdated", (ipInfo) => {
       if (appState?.connection) appState.connection.ipInfo = ipInfo;
       if (activeTab === "home") renderHome();
@@ -2001,12 +2179,27 @@
     });
     B.on("testingUuids", (p) => {
       if (appState) appState.testingUuids = p?.uuids || [];
-      if (activeTab === "home") renderHome();
-      else if (activeTab === "configs") renderConfigs();
+      if (pendingTestingRaf) return;
+      pendingTestingRaf = true;
+      requestAnimationFrame(() => {
+        pendingTestingRaf = false;
+        if (activeTab === "home") renderHome();
+        else if (activeTab === "configs") renderConfigs();
+      });
     });
     B.on("testProgress", (p) => {
       testPanel = { ...p, dismissed: false };
-      if (appState) appState.testRunning = !!p.running;
+      const nowRunning = !!p.running;
+      if (appState) appState.testRunning = nowRunning;
+      const slotId = activeTab === "home" ? "home-test-slot" : activeTab === "configs" ? "cfg-test-slot" : null;
+      const slotEl = slotId ? document.getElementById(slotId) : null;
+      if (slotEl && nowRunning === lastRenderedTestRunning) {
+        slotEl.innerHTML = buildTestPanelHtml();
+        bindTestPanelHandlers();
+        if (homeOrb && activeTab === "home") homeOrb.setState(nowRunning ? "disabled" : (appState?.connection?.state || "disconnected"));
+        return;
+      }
+      lastRenderedTestRunning = nowRunning;
       if (activeTab === "home") renderHome();
       else if (activeTab === "configs") renderConfigs();
     });

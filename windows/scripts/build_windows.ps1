@@ -22,13 +22,13 @@ if (-not $SkipOpenVpnFetch) {
 }
 
 Write-Host "3/6 Running xUnit tests..."
-dotnet test (Join-Path $winRoot "MinabOpenVPN.Tests\MinabOpenVPN.Tests.csproj") -c Release
+dotnet test (Join-Path $winRoot "MinabOpenVPN.Tests\MinabOpenVPN.Tests.csproj") -c Release -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true
 if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
 
 Write-Host "4/6 Publishing self-contained win-x64 release..."
 if (Test-Path $pubDir) { Remove-Item -Path $pubDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
-dotnet publish (Join-Path $winRoot "MinabOpenVPN.csproj") -c Release -r win-x64 --self-contained true -o $pubDir
+dotnet publish (Join-Path $winRoot "MinabOpenVPN.csproj") -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:EnableSingleFileAnalyzer=false -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true -p:DebugType=none -p:DebugSymbols=false -o $pubDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
 Write-Host "5/6 Bundling OpenVPN engine & running WebView2 smoke test..."

@@ -186,6 +186,39 @@
                 android:textSize="10.5sp"
                 android:visibility="gone" />
 
+            <LinearLayout
+                android:id="@+id/minab_update_notes_box"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/minab_live_stats_bg"
+                android:orientation="vertical"
+                android:padding="8dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/minab_update_notes_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/vazirmatn"
+                    android:text="@string/minab_whats_new"
+                    android:textColor="@color/minab_accent"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/minab_update_notes_body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:fontFamily="@font/vazirmatn"
+                    android:lineSpacingExtra="2dp"
+                    android:maxLines="12"
+                    android:scrollbars="vertical"
+                    android:textColor="@color/minab_text_secondary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
             <Button
                 android:id="@+id/minab_about_download_btn"
                 style="@style/Minab.PrimaryButton"
@@ -219,7 +252,7 @@
                 android:textSize="11.5sp" />
         </LinearLayout>
 
-        <!-- 3. Formal Features card -->
+        <!-- 3. Formal Features card (collapsible accordion) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -228,25 +261,47 @@
             android:orientation="vertical"
             android:padding="10dp">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:id="@+id/minab_about_features_header"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="@font/vazirmatn"
-                android:text="@string/minab_about_highlights_title"
-                android:textColor="@color/minab_text_primary"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="2dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="@font/vazirmatn"
+                    android:text="@string/minab_about_highlights_title"
+                    android:textColor="@color/minab_text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/minab_about_features_chevron"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_minab_chevron_down"
+                    android:tint="@color/minab_text_secondary" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/minab_about_text_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:fontFamily="@font/vazirmatn"
-                android:lineSpacingExtra="1dp"
+                android:lineSpacingExtra="2dp"
                 android:text="@string/minab_about_highlights_body"
                 android:textColor="@color/minab_text_secondary"
-                android:textSize="10.5sp" />
+                android:textSize="10.5sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- 4. Project & Source card (level, evenly aligned single-line buttons) -->

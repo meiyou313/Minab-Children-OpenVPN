@@ -71,20 +71,28 @@ abstract class BaseActivity : AppCompatActivity() {
             }
 
 
-            v.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = insets.top
-            }
+            try {
+                val lp = v.layoutParams
+                if (lp is ViewGroup.MarginLayoutParams && lp.topMargin != insets.top) {
+                    v.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                        topMargin = insets.top
+                    }
+                }
 
-            v.updatePadding(
-                left = insets.left,
-                right = insets.right,
-            )
-            if (setupBottom) {
-                v.updatePadding(bottom = insets.bottom)
-                WindowInsetsCompat.CONSUMED
-            } else {
-                windowInsets
+                val targetBottom = if (setupBottom) insets.bottom else v.paddingBottom
+                if (v.paddingLeft != insets.left ||
+                    v.paddingRight != insets.right ||
+                    v.paddingBottom != targetBottom
+                ) {
+                    v.updatePadding(
+                        left = insets.left,
+                        right = insets.right,
+                        bottom = targetBottom
+                    )
+                }
+            } catch (_: Exception) {
             }
+            if (setupBottom) WindowInsetsCompat.CONSUMED else windowInsets
         }
     }
 

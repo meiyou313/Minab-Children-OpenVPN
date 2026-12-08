@@ -67,7 +67,7 @@ public sealed class RealTestService
     {
         if (_isRunning || targets.Count == 0) return;
         _isRunning = true;
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _activeCts = cts;
 
         var stale = _storage.LoadStale();
@@ -106,6 +106,8 @@ public sealed class RealTestService
 
         try
         {
+            long lastProgMs = 0;
+            long lastProfMs = 0;
             using var sem = new SemaphoreSlim(PingTestService.ParallelThreads);
             var tasks = targets.Select(async p =>
             {
@@ -123,6 +125,11 @@ public sealed class RealTestService
                         if (!string.IsNullOrEmpty(r.ResolvedIp))
                             p.ResolvedIp = r.ResolvedIp;
 
+                        bool emitProg = false;
+                        bool emitProf = false;
+                        int snapDone = 0;
+                        int snapOk = 0;
+                        string snapName = "";
                         lock (_lock)
                         {
                             testedUuids.Add(p.Uuid);
@@ -131,18 +138,36 @@ public sealed class RealTestService
                             done++;
                             if (r.Status == PingStatus.Ok) okCount++;
                             latestName = p.Name;
+                            long nowMs = Environment.TickCount64;
+                            if (nowMs - lastProgMs >= 250 || done >= total)
+                            {
+                                lastProgMs = nowMs;
+                                emitProg = true;
+                            }
+                            if (nowMs - lastProfMs >= 1200 || done >= total)
+                            {
+                                lastProfMs = nowMs;
+                                emitProf = true;
+                            }
+                            snapDone = done;
+                            snapOk = okCount;
+                            snapName = latestName;
                         }
 
-                        ProgressChanged?.Invoke(new RealTestProgress
+                        if (emitProg)
                         {
-                            Mode = "ping",
-                            Running = true,
-                            Done = done,
-                            Total = total,
-                            Working = okCount,
-                            CurrentName = latestName
-                        });
-                        ProfilesUpdated?.Invoke();
+                            ProgressChanged?.Invoke(new RealTestProgress
+                            {
+                                Mode = "ping",
+                                Running = true,
+                                Done = snapDone,
+                                Total = total,
+                                Working = snapOk,
+                                CurrentName = snapName
+                            });
+                        }
+                        if (emitProf)
+                            ProfilesUpdated?.Invoke();
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -206,7 +231,7 @@ public sealed class RealTestService
         }
 
         _isRunning = true;
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _activeCts = cts;
 
         var settings = _storage.LoadSettings();
@@ -260,6 +285,8 @@ public sealed class RealTestService
             {
                 int pDone = 0;
                 int pOk = 0;
+                long lastProgMs = 0;
+                long lastProfMs = 0;
                 ProgressChanged?.Invoke(new RealTestProgress
                 {
                     Mode = "real_ping",
@@ -284,23 +311,45 @@ public sealed class RealTestService
                             p.LastPingMs = r.Status == PingStatus.Ok ? r.Ms : -1;
                             p.LastPingTime = r.TimestampMs;
                             p.LastPingResult = r.DisplayText;
+                            bool emitProg = false;
+                            bool emitProf = false;
+                            int snapDone = 0;
+                            int snapOk = 0;
                             lock (_lock)
                             {
                                 testedPingUuids.Add(p.Uuid);
                                 stale.PingUuids.Remove(p.Uuid);
                                 pDone++;
                                 if (r.Status == PingStatus.Ok) pOk++;
+                                long nowMs = Environment.TickCount64;
+                                if (nowMs - lastProgMs >= 250 || pDone >= targets.Count)
+                                {
+                                    lastProgMs = nowMs;
+                                    emitProg = true;
+                                }
+                                if (nowMs - lastProfMs >= 1200 || pDone >= targets.Count)
+                                {
+                                    lastProfMs = nowMs;
+                                    emitProf = true;
+                                }
+                                snapDone = pDone;
+                                snapOk = pOk;
                             }
-                            ProgressChanged?.Invoke(new RealTestProgress
+                            if (emitProg)
                             {
-                                Mode = "real_ping",
-                                Running = true,
-                                Done = pDone,
-                                Total = targets.Count,
-                                Working = pOk,
-                                CurrentName = p.Name
-                            });
-                            ProfilesUpdated?.Invoke();
+                                ProgressChanged?.Invoke(new RealTestProgress
+                                {
+                                    Mode = "real_ping",
+                                    Running = true,
+                                    Done = snapDone,
+                                    Total = targets.Count,
+                                    Working = snapOk,
+                                    TargetWorking = targetWorking,
+                                    CurrentName = p.Name
+                                });
+                            }
+                            if (emitProf)
+                                ProfilesUpdated?.Invoke();
                         }
                     }
                     catch (OperationCanceledException) { }
@@ -339,21 +388,26 @@ public sealed class RealTestService
                     itemCts.CancelAfter(TimeSpan.FromSeconds(waitSeconds));
 
                     int secLeft = waitSeconds;
+                    int lastReportedSec = -1;
                     while (!itemCts.IsCancellationRequested && _vpn.State != VpnConnectState.Connected)
                     {
                         if (_vpn.State == VpnConnectState.Disconnected && sw.ElapsedMilliseconds > 600)
                             break;
-                        ProgressChanged?.Invoke(new RealTestProgress
+                        if (secLeft != lastReportedSec)
                         {
-                            Mode = "real",
-                            Running = true,
-                            Done = realDone,
-                            Total = candidateTotal,
-                            Working = workingCount,
-                            TargetWorking = targetWorking,
-                            EtaSeconds = Math.Max(0, secLeft),
-                            CurrentName = p.Name
-                        });
+                            lastReportedSec = secLeft;
+                            ProgressChanged?.Invoke(new RealTestProgress
+                            {
+                                Mode = "real",
+                                Running = true,
+                                Done = realDone,
+                                Total = candidateTotal,
+                                Working = workingCount,
+                                TargetWorking = targetWorking,
+                                EtaSeconds = Math.Max(0, secLeft),
+                                CurrentName = p.Name
+                            });
+                        }
                         await Task.Delay(500, itemCts.Token);
                         secLeft = Math.Max(0, waitSeconds - (int)(sw.ElapsedMilliseconds / 1000));
                     }

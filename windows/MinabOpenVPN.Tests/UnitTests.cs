@@ -471,4 +471,67 @@ public sealed class UnitTests
             try { Directory.Delete(tmp, true); } catch { }
         }
     }
+
+    [Fact]
+    public void UpdateService_ParsesReleaseNotesPublishedAtAndDrafts()
+    {
+        const string json = """
+            [
+              {
+                "tag_name": "v9.9.9",
+                "draft": true,
+                "body": "Draft notes should be ignored",
+                "published_at": "2026-12-09T10:00:00Z",
+                "html_url": "https://example.com/draft",
+                "assets": []
+              },
+              {
+                "tag_name": "v0.9.9.0-beta",
+                "draft": false,
+                "prerelease": true,
+                "body": "- Fixed memory leak\n- Added single file EXE",
+                "published_at": "2026-12-08T18:30:00Z",
+                "html_url": "https://github.com/meiyou313/Minab-Children-OpenVPN/releases/tag/v0.9.9.0",
+                "assets": [
+                  {
+                    "name": "Minab-Windows-Beta-v0.9.9.0-x64.zip",
+                    "browser_download_url": "https://example.com/win.zip"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.9.8.6",
+                "draft": false,
+                "body": "",
+                "published_at": "2026-12-07T00:00:00Z"
+              }
+            ]
+            """;
+
+        var res = UpdateService.ParseReleaseArrayJson(json, "0.9.8.7-beta");
+        Assert.True(res.Checked);
+        Assert.False(res.Failed);
+        Assert.True(res.UpdateAvailable);
+        Assert.Equal("v0.9.9.0-beta", res.LatestTag);
+        Assert.Equal("- Fixed memory leak\n- Added single file EXE", res.ReleaseNotes);
+        Assert.Equal("2026-12-08T18:30:00Z", res.PublishedAt);
+        Assert.Equal("https://example.com/win.zip", res.DownloadUrl);
+        Assert.Equal("Minab-Windows-Beta-v0.9.9.0-x64.zip", res.AssetName);
+
+        const string emptyBodyJson = """
+            [
+              {
+                "tag_name": "v0.9.8.7",
+                "draft": false,
+                "body": "",
+                "published_at": ""
+              }
+            ]
+            """;
+        var same = UpdateService.ParseReleaseArrayJson(emptyBodyJson, "0.9.8.7-beta");
+        Assert.False(same.UpdateAvailable);
+        Assert.Equal("v0.9.8.7", same.LatestTag);
+        Assert.Equal(string.Empty, same.ReleaseNotes);
+        Assert.Equal(string.Empty, same.PublishedAt);
+    }
 }

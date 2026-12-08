@@ -37,6 +37,7 @@ public sealed class AppController : IDisposable
     public PublicIpInfo? CurrentIpInfo { get; private set; }
     public long? ConnectedLivePingMs { get; private set; }
     public bool IsRedetectRunning => _isRedetectRunning;
+    public volatile bool IsLogStreamActive;
 
     public event Action? StateSnapshotChanged;
     public event Action<string, object?>? UiEvent;
@@ -60,13 +61,17 @@ public sealed class AppController : IDisposable
         Vpn.StateChanged += OnVpnStateChanged;
         Vpn.TrafficUpdated += OnTrafficUpdated;
         Vpn.UnexpectedDrop += OnUnexpectedDrop;
-        Diag.OpenVpnLogAppended += line => UiEvent?.Invoke("openVpnLogLine", new { line });
+        Diag.OpenVpnLogAppended += line =>
+        {
+            if (IsLogStreamActive)
+                UiEvent?.Invoke("openVpnLogLine", new { line });
+        };
 
         Tester.ProgressChanged += prog => UiEvent?.Invoke("testProgress", prog);
         Tester.TestingUuidsChanged += set => UiEvent?.Invoke("testingUuids", new { uuids = set.ToArray() });
         Tester.ProfilesUpdated += () =>
         {
-            SaveAllProfilesAndMeta();
+            if (!Tester.IsRunning) SaveAllProfilesAndMeta();
             StateSnapshotChanged?.Invoke();
             UiEvent?.Invoke("profilesChanged", null);
         };

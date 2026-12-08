@@ -25,11 +25,13 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -61,6 +63,7 @@ import de.blinkt.openvpn.minab.MinabConnectState
 import de.blinkt.openvpn.minab.MinabDeadServersDialog
 import de.blinkt.openvpn.minab.MinabDialogs
 import de.blinkt.openvpn.minab.MinabFavorites
+import de.blinkt.openvpn.minab.MinabFlowLayout
 import de.blinkt.openvpn.minab.MinabProfileBus
 import de.blinkt.openvpn.minab.MinabRealTestSettings
 import de.blinkt.openvpn.minab.MinabRealTestSettingsPanel
@@ -73,6 +76,7 @@ import de.blinkt.openvpn.minab.MinabTestCoordinator
 import de.blinkt.openvpn.minab.MinabTestHistory
 import de.blinkt.openvpn.minab.MinabTestHistoryDialog
 import de.blinkt.openvpn.minab.MinabTestProgressPanel
+import de.blinkt.openvpn.minab.MinabUiPrefs
 import de.blinkt.openvpn.minab.MinabVpnControl
 import de.blinkt.openvpn.minab.PingTester
 import de.blinkt.openvpn.minab.RealTester
@@ -98,7 +102,11 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
     private var cachedStalePing: Set<String> = emptySet()
     private var cachedStaleReal: Set<String> = emptySet()
 
+    private var chipsScroll: HorizontalScrollView? = null
     private var chipsContainer: LinearLayout? = null
+    private var chipsFlow: MinabFlowLayout? = null
+    private var wrapGroupsCheckbox: CheckBox? = null
+    private var activeToast: Toast? = null
     private lateinit var backupLauncher: ActivityResultLauncher<String>
 
     private var searchQuery: String = ""
@@ -168,12 +176,21 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
 
     private fun refreshFromBus() {
         if (!isAdded) return
-        sortMode = MinabProfileBus.getSortMode(requireContext())
+        val ctx = requireContext()
+        sortMode = MinabProfileBus.getSortMode(ctx)
         updateSortButtonUi()
+        wrapGroupsCheckbox?.isChecked = MinabUiPrefs.isWrapGroupChips(ctx)
         realTestSettingsPanel?.refreshIfVisible()
         lastListSignature = null
         chipsSignature = null
         refreshList()
+    }
+
+    private fun showToast(msg: CharSequence) {
+        val ctx = context ?: return
+        activeToast?.cancel()
+        activeToast = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT)
+        activeToast?.show()
     }
 
     private val realCountdownHandler = Handler(Looper.getMainLooper())
@@ -236,7 +253,30 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
             val empty = inflater.inflate(R.layout.configs_fragment_empty, rv, false)
             emptyView = empty
 
+            chipsScroll = header.findViewById(R.id.minab_configs_chips_scroll)
             chipsContainer = header.findViewById(R.id.minab_configs_chips)
+            chipsFlow = header.findViewById(R.id.minab_configs_chips_flow)
+            wrapGroupsCheckbox = header.findViewById(R.id.minab_configs_wrap_checkbox)
+            val wrapToggle = header.findViewById<View>(R.id.minab_configs_wrap_toggle)
+            wrapGroupsCheckbox?.isChecked = MinabUiPrefs.isWrapGroupChips(requireContext())
+            wrapToggle?.setOnClickListener {
+                val ctx = context ?: return@setOnClickListener
+                val next = !MinabUiPrefs.isWrapGroupChips(ctx)
+                MinabUiPrefs.setWrapGroupChips(ctx, next)
+                wrapGroupsCheckbox?.isChecked = next
+                chipsSignature = null
+                rebuildChips()
+                MinabProfileBus.notifyChanged()
+            }
+            chipsScroll?.setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             credentialsSmartButton = header.findViewById(R.id.minab_configs_credentials_smart)
             credentialsSmartButton?.setOnClickListener {
                 val targets = activeTargetProfiles()
@@ -331,11 +371,13 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
 
             sortButton = header.findViewById(R.id.minab_configs_btn_sort)
             sortButton?.setOnClickListener {
-                MinabSortDialog.show(requireContext(), sortMode) { picked ->
+                val ctx = requireContext()
+                MinabSortDialog.show(ctx, sortMode) { picked ->
                     sortMode = picked
                     updateSortButtonUi()
                     lastListSignature = null
                     refreshList()
+                    showToast(MinabSortDialog.shortLabel(ctx, picked))
                 }
             }
             updateSortButtonUi()
@@ -451,7 +493,12 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
         headerView = null
         emptyView = null
         configsAdapter = null
+        chipsScroll = null
         chipsContainer = null
+        chipsFlow = null
+        wrapGroupsCheckbox = null
+        activeToast?.cancel()
+        activeToast = null
         selectionRow = null
         selectionCountView = null
         credentialsSmartButton = null
@@ -1142,8 +1189,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun rebuildChips(allProfiles: Collection<VpnProfile> = ProfileManager.getInstance(requireContext()).getProfiles()) {
-        val container = chipsContainer ?: return
+        val scrollContainer = chipsContainer ?: return
         val context = requireContext()
+        val wrapped = MinabUiPrefs.isWrapGroupChips(context) && chipsFlow != null
+        val container: ViewGroup = if (wrapped) chipsFlow!! else scrollContainer
         val ordered = CategoryStore.getDisplayCategories(context, allProfiles)
         if (selectedCategory != null &&
             !CategoryStore.isPseudoTab(selectedCategory) &&
@@ -1163,12 +1212,19 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 groupCounts[cat] = (groupCounts[cat] ?: 0) + 1
             }
         }
-        val signature = (selectedCategory ?: "all") + "|" +
+        val signature = "$wrapped|" + (selectedCategory ?: "all") + "|" +
             "$allCount,$favCount,$activeCount,$inactiveCount|" +
             ordered.joinToString(",") { "$it:${groupCounts[it] ?: 0}" }
-        if (signature == chipsSignature && container.childCount > 0) return
+        if (signature == chipsSignature && container.childCount > 0) {
+            chipsScroll?.visibility = if (wrapped) View.GONE else View.VISIBLE
+            chipsFlow?.visibility = if (wrapped) View.VISIBLE else View.GONE
+            return
+        }
         chipsSignature = signature
-        container.removeAllViews()
+        scrollContainer.removeAllViews()
+        chipsFlow?.removeAllViews()
+        chipsScroll?.visibility = if (wrapped) View.GONE else View.VISIBLE
+        chipsFlow?.visibility = if (wrapped) View.VISIBLE else View.GONE
         addFavoritesTab(container, favCount)
         addSimpleChip(container, null, allCount)
         addStatusFilterTab(
@@ -1185,16 +1241,17 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
             addSimpleChip(container, CategoryStore.DEFAULT_CATEGORY, groupCounts[CategoryStore.DEFAULT_CATEGORY] ?: 0)
         }
 
+        val marginEndVal = if (container is MinabFlowLayout) 0 else dp(6)
         val manage = TextView(context).apply {
             text = getString(R.string.minab_manage_categories)
             textSize = 11f
             setTextColor(ContextCompat.getColor(context, R.color.minab_teal))
             setBackgroundResource(R.drawable.minab_chip_bg)
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = marginEndVal }
             setOnClickListener { showManageCategoriesDialog() }
         }
         container.addView(manage)
@@ -1205,10 +1262,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
             setTextColor(ContextCompat.getColor(context, R.color.minab_teal))
             setBackgroundResource(R.drawable.minab_chip_bg)
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = marginEndVal }
             setOnClickListener { showNewCategoryDialog { refreshList() } }
         }
         container.addView(add)
@@ -1220,10 +1277,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 setBackgroundResource(R.drawable.minab_chip_bg)
                 setPadding(dp(8), dp(5), dp(8), dp(5))
                 contentDescription = getString(R.string.minab_reorder_groups)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
+                layoutParams = ViewGroup.MarginLayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = marginEndVal }
                 setOnClickListener {
                     MinabCategoryReorder.show(context) {
                         chipsSignature = null
@@ -1236,12 +1293,14 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
             container.addView(reorder)
         }
 
-        val peek = View(context)
-        peek.layoutParams = LinearLayout.LayoutParams(dp(20), dp(1))
-        container.addView(peek)
+        if (!wrapped) {
+            val peek = View(context)
+            peek.layoutParams = LinearLayout.LayoutParams(dp(20), dp(1))
+            container.addView(peek)
+        }
     }
 
-    private fun addSimpleChip(container: LinearLayout, category: String?, count: Int) {
+    private fun addSimpleChip(container: ViewGroup, category: String?, count: Int) {
         val context = requireContext()
         val label = "${category ?: getString(R.string.minab_all_tab)} ($count)"
         val selected = category == selectedCategory
@@ -1259,10 +1318,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 if (selected) R.drawable.minab_chip_bg_selected else R.drawable.minab_chip_bg
             )
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = if (container is MinabFlowLayout) 0 else dp(6) }
             setOnClickListener {
                 selectedCategory = category
                 refreshList()
@@ -1272,7 +1331,7 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun addStatusFilterTab(
-        container: LinearLayout,
+        container: ViewGroup,
         tabKey: String,
         labelRes: Int,
         dotColorRes: Int,
@@ -1287,10 +1346,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 if (selected) R.drawable.minab_chip_bg_selected else R.drawable.minab_chip_bg
             )
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = if (container is MinabFlowLayout) 0 else dp(6) }
         }
         val dot = View(context).apply {
             setBackgroundResource(R.drawable.minab_status_dot)
@@ -1320,7 +1379,7 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
         container.addView(tab)
     }
 
-    private fun addFavoritesTab(container: LinearLayout, count: Int) {
+    private fun addFavoritesTab(container: ViewGroup, count: Int) {
         val context = requireContext()
         val selected = selectedCategory == CategoryStore.FAVORITES_TAB
         val tab = LinearLayout(context).apply {
@@ -1330,10 +1389,10 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 if (selected) R.drawable.minab_chip_bg_selected else R.drawable.minab_chip_bg
             )
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            layoutParams = ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = if (container is MinabFlowLayout) 0 else dp(6) }
         }
         val star = ImageView(context).apply {
             setImageResource(R.drawable.minab_star_on)

@@ -20,9 +20,9 @@
     renderUsageBars(container, buckets, selectedIdx, onSelect) {
       if (!container) return;
       const maxVal = Math.max(1, ...buckets.map((b) => b.bytes || 0));
-      const barWidth = buckets.length <= 14 ? 44 : 26;
+      const barWidth = buckets.length <= 14 ? 48 : 36;
       const row = document.createElement("div");
-      row.style.cssText = `display:flex;align-items:flex-end;gap:6px;height:132px;padding:4px 2px;min-width:${buckets.length * (barWidth + 6)}px;`;
+      row.style.cssText = `display:flex;align-items:flex-end;gap:8px;height:136px;padding:4px 10px;min-width:${buckets.length * (barWidth + 8) + 20}px;`;
 
       buckets.forEach((b, idx) => {
         const ratio = b.bytes > 0 ? Math.max(0.06, b.bytes / maxVal) : 0.03;
@@ -39,9 +39,9 @@
           : "var(--divider)";
 
         col.innerHTML = `
-          <div style="font-size:9px;color:var(--text-secondary);white-space:nowrap;">${b.bytes > 0 ? this.formatBytes(b.bytes) : ""}</div>
+          <div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;">${b.bytes > 0 ? this.formatBytes(b.bytes) : ""}</div>
           <div style="width:100%;height:${barH}px;background:${bg};border-radius:6px 6px 2px 2px;outline:${isSel ? "2px solid var(--text-primary)" : "none"};"></div>
-          <div style="font-size:9.5px;font-weight:${b.current ? 700 : 500};color:${b.current ? "var(--indigo)" : "var(--text-secondary)"};white-space:nowrap;">${b.label}</div>
+          <div style="font-size:10px;font-weight:${b.current ? 700 : 500};color:${b.current ? "var(--indigo)" : "var(--text-secondary)"};white-space:nowrap;">${b.label}</div>
         `;
         col.onclick = () => onSelect(idx, b);
         row.appendChild(col);
@@ -80,8 +80,8 @@
       }
 
       if (!points || points.length < 2) {
-        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--text-secondary") || "#646C92";
-        ctx.font = '11.5px "Segoe UI", Vazirmatn, sans-serif';
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--text-secondary") || "#4A546E";
+        ctx.font = '12px "Segoe UI Variable Text", "Segoe UI", Vazirmatn, sans-serif';
         ctx.textAlign = "center";
         ctx.fillText(window.MinabI18n.t("notenoughdata", "No traffic samples yet"), w / 2, h / 2 + 4);
         ctx.restore();

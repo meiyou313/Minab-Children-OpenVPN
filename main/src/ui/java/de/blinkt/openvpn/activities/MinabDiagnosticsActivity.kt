@@ -113,7 +113,10 @@ class MinabDiagnosticsActivity : BaseActivity() {
             }
         }
 
-        if (MinabCrashReporter.hasSavedCrash(this)) {
+        val requestedTab = intent?.getIntExtra(EXTRA_INITIAL_TAB, -1) ?: -1
+        if (requestedTab in TAB_OVERVIEW..TAB_OVPNLOG) {
+            selectTab(requestedTab)
+        } else if (MinabCrashReporter.hasSavedCrash(this)) {
             selectTab(TAB_CRASHES)
         } else {
             selectTab(TAB_OVERVIEW)
@@ -249,9 +252,10 @@ class MinabDiagnosticsActivity : BaseActivity() {
     }
 
     companion object {
-        private const val TAB_OVERVIEW = 0
-        private const val TAB_CRASHES = 1
-        private const val TAB_APPLOG = 2
-        private const val TAB_OVPNLOG = 3
+        const val EXTRA_INITIAL_TAB = "minab_diag_initial_tab"
+        const val TAB_OVERVIEW = 0
+        const val TAB_CRASHES = 1
+        const val TAB_APPLOG = 2
+        const val TAB_OVPNLOG = 3
     }
 }

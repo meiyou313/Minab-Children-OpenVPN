@@ -165,7 +165,7 @@
     <string name="minab_update_available_short">نسخه جدید موجود است: %1$s</string>
     <string name="minab_update_failed">اتصال به گیت‌هاب ممکن نشد. اینترنت خود را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="minab_about_highlights_title">ویژگی‌های میناب</string>
-    <string name="minab_about_highlights_body">مدیریت یکپارچه و هوشمند سرورهای OpenVPN: افزودن گروهی (.ovpn و .zip) با تشخیص کشور از روی IP، سرورهای یکتای چندگروهی و ابزارهای هوشمند (✨)، پینگ و ریل‌تست هوشمند با بازیابی خاکستری هنگام لغو، تاریخچه تست شبکه‌ها، پایش زنده سرعت و مصرف، تعویض خودکار سرور هنگام قطعی، فیلتر برنامه‌ها، بکاپ استاندارد بدون رمز، مرکز عیب‌یابی محلی و ویجت‌های صفحه اصلی.</string>
+    <string name="minab_about_highlights_body">• افزودن گروهی (.ovpn و .zip) با تشخیص کشور از روی IP\n• سرورهای یکتای چندگروهی و ابزارهای هوشمند پاک‌سازی\n• پینگ و ریل‌تست واقعی با بازیابی خاکستری هنگام لغو\n• تاریخچه تست شبکه‌ها با قابلیت اشتراک‌گذاری و گروه‌بندی\n• پایش زنده سرعت و نمودارهای روزانه/ماهانه مصرف\n• تعویض خودکار سرور هنگام قطعی و فیلتر برنامه‌ها\n• بکاپ استاندارد بدون رمز و سازگار با ویندوز\n• مرکز عیب‌یابی محلی و ویجت‌های صفحه اصلی</string>
     <string name="minab_about_links_title">پروژه و کد منبع</string>
     <string name="minab_about_open_github">مخزن گیت‌هاب (GitHub)</string>
     <string name="minab_about_open_releases">صفحه نسخه‌ها و دانلود</string>
@@ -415,15 +415,15 @@
     <string name="minab_faq_v98_multigroup_title">سیستم سرورهای یکتا و عضویت چندگروهی چطور کار می‌کند؟</string>
     <string name="minab_faq_v98_multigroup_body">هر سرور فقط یک بار در برنامه ذخیره می‌شود و با &lt;b&gt;افزودن به گروه&lt;/b&gt; یا &lt;b&gt;مدیریت گروه‌های سرور&lt;/b&gt; کپی اضافه نمی‌سازد؛ بلکه یک سرور می‌تواند هم‌زمان عضو چند گروه باشد و زیر اسمش بصورت &lt;b&gt;[گروه۱ · گروه۲]&lt;/b&gt; دیده شود.&lt;br/&gt;&lt;br/&gt;ستاره (★)، نتایج تست و رمز عبور در همه تب‌ها و گروه‌ها کاملاً هماهنگ است. داخل هر گروه موقع حذف می‌توانید انتخاب کنید فقط از همان گروه جدا شود یا برای همیشه از کل برنامه حذف گردد.</string>
     <string name="minab_faq_v98_dedup_empty_title">آیا حذف تکراری‌ها سرورهای گلچین‌شده را پاک می‌کند؟ گروه‌های خالی چطور؟</string>
-    <string name="minab_faq_v98_dedup_empty_body">خیر! &lt;b&gt;حذف تکراری‌ها&lt;/b&gt; ابتدا همه عضویت‌های گروهی و ستاره‌ها را روی بهترین سرور (وصل یا دارای بهترین پینگ/ریل‌تست) &lt;b&gt;ادغام&lt;/b&gt; می‌کند تا هیچ سروری از گروه‌های منتخب شما کم نشود.&lt;br/&gt;&lt;br/&gt;گزینه &lt;b&gt;حذف گروه‌های خالی&lt;/b&gt; داخل منوی ✨ و مدیریت گروه‌ها نیز بطور پیش‌فرض فقط گروه‌های اتوماتیک خالی را حذف می‌کند و یک تیک اختیاری برای گروه‌های دستی خالی دارد.</string>
+    <string name="minab_faq_v98_dedup_empty_body">خیر! &lt;b&gt;حذف تکراری‌ها&lt;/b&gt; ابتدا همه عضویت‌های گروهی و ستاره‌ها را روی بهترین سرور (وصل یا دارای بهترین پینگ/ریل‌تست) &lt;b&gt;ادغام&lt;/b&gt; می‌کند تا هیچ سروری از گروه‌های منتخب شما کم نشود.&lt;br/&gt;&lt;br/&gt;گزینه &lt;b&gt;حذف گروه‌های خالی&lt;/b&gt; داخل ابزارهای هوشمند و مدیریت گروه‌ها نیز بطور پیش‌فرض فقط گروه‌های اتوماتیک خالی را حذف می‌کند و یک تیک اختیاری برای گروه‌های دستی خالی دارد.</string>
     <string name="minab_faq_v98_tests_title">تفاوت Ping Test و Real Test چیست؟</string>
     <string name="minab_faq_v98_tests_body">&lt;b&gt;Ping Test&lt;/b&gt; خیلی سریع با هندشیک اولیه، زنده بودن و تاخیر سرور را می‌سنجد.&lt;br/&gt;&lt;b&gt;Real Test&lt;/b&gt; بصورت واقعی به سرورها وصل می‌شود و آدرس هدف (قابل تنظیم با آیکون چرخ‌دنده کنار Real Test) را باز می‌کند تا از اینترنت واقعی سرور مطمئن شود.&lt;br/&gt;&lt;br/&gt;در ابتدای شروع تست، نتایج قبلی آن تست بلافاصله پاک می‌شوند تا با نتایج تازه قاطی نشوند؛ اما اگر وسط کار &lt;b&gt;Cancel&lt;/b&gt; بزنید (یا ریل‌تست با پیدا شدن سقف سرورهای سالم زودتر تمام شود)، سرورهایی که نوبتشان نرسیده نتیجه قبلی‌شان را بصورت &lt;b&gt;بَج خاکستری و کوچک&lt;/b&gt; و پایین‌تر از نتایج تازه برمی‌گردانند. ریل‌تست با قفل شدن صفحه یا تعویض تب نیز قطع نمی‌شود.</string>
     <string name="minab_faq_v98_dead_servers_title">«سرورهای همیشه‌خراب» چیست و آیا حذف ناموفق‌ها امن است؟</string>
     <string name="minab_faq_v98_dead_servers_body">بخش &lt;b&gt;سرورهای همیشه‌خراب&lt;/b&gt; آمار تست‌های مختلف شما روی اینترنت‌های گوناگون را نگه می‌دارد و سرورهایی که با &lt;b&gt;۲+ خطا&lt;/b&gt;، &lt;b&gt;۳+ خطا&lt;/b&gt; یا در &lt;b&gt;۲+ شبکه مختلف&lt;/b&gt; هیچ‌وقت سالم نبوده‌اند را برای حذف یکجا نمایش می‌دهد.&lt;br/&gt;&lt;br/&gt;سرورهای تست‌نشده یا حتی یک‌بارموفق هرگز در این لیست نمی‌آیند و گزینه «حذف ناموفق‌ها» هم بطور پیش‌فرض سرورهای تست‌نشده را حذف نمی‌کند.</string>
     <string name="minab_faq_v98_history_title">تاریخچه تست‌ها (Test History) چه کاربردی دارد؟</string>
     <string name="minab_faq_v98_history_body">پس از هر Ping Test یا Real Test کامل‌شده، نتایج بهمراه نوع اینترنت (وای‌فای یا اپراتور) در تاریخچه (آیکون ساعت) ذخیره می‌شود. می‌توانید شبکه‌ها را نام‌گذاری کنید، سرورهای سالم هر شبکه را ببینید، مستقیم وصل شوید یا نتایج قدیمی را روی لیست برگردانید.</string>
-    <string name="minab_faq_v98_smarttools_title">گزینه‌های Re-detect IP، حذف خالی‌ها، تکراری‌ها و ✨ کجا رفته‌اند؟</string>
-    <string name="minab_faq_v98_smarttools_body">در تب Configs آیکون &lt;b&gt;✨&lt;/b&gt; در نوار بالا (و آیکون آچار در صفحه Home) ابزارهای هوشمند را یکجا جمع کرده است. هر زمان سرور دسته‌بندی‌نشده زیاد، گروه اتوماتیک خالی، کانفیگ تکراری یا سرور همیشه‌خراب وجود داشته باشد، یک &lt;b&gt;نقطه سبز کوچک&lt;/b&gt; کنار ✨ ظاهر می‌شود.</string>
+    <string name="minab_faq_v98_smarttools_title">گزینه‌های Re-detect IP، حذف خالی‌ها، تکراری‌ها و ابزارهای هوشمند کجا رفته‌اند؟</string>
+    <string name="minab_faq_v98_smarttools_body">در تب Configs آیکون &lt;b&gt;ابزارهای هوشمند&lt;/b&gt; در نوار بالا (و آیکون آچار در صفحه Home) ابزارهای نگهداری را یکجا جمع کرده است. هر زمان سرور دسته‌بندی‌نشده زیاد، گروه اتوماتیک خالی، کانفیگ تکراری یا سرور همیشه‌خراب وجود داشته باشد، یک &lt;b&gt;نقطه سبز کوچک&lt;/b&gt; کنار آن ظاهر می‌شود.</string>
     <string name="minab_faq_v98_backup_share_title">بکاپ و اشتراک‌گذاری چطور کار می‌کنند؟ رمزها ذخیره می‌شوند؟ در ویندوز باز می‌شود؟</string>
     <string name="minab_faq_v98_backup_share_body">نام بکاپ‌ها بصورت استاندارد و تاریخ‌دار مانند &lt;b&gt;Minab-Backup_UnitedStates_18cfg_2026.11.27_16.30.zip&lt;/b&gt; ساخته می‌شود (و اشتراک تکی مستقیم فایل &lt;b&gt;.ovpn&lt;/b&gt; می‌فرستد). داخل زیپ علاوه بر فایل استاندارد &lt;b&gt;.ovpn&lt;/b&gt; قابل استفاده در OpenVPN Connect ویندوز/لینوکس/مک، فایل &lt;b&gt;Minab-Info.txt&lt;/b&gt; نیز وجود دارد. فایل &lt;b&gt;minab-backup.json&lt;/b&gt; هم هیچ تداخلی با برنامه‌های اصلی OpenVPN ندارد.&lt;br/&gt;&lt;br/&gt;&lt;b&gt;امنیت:&lt;/b&gt; نام کاربری و رمز عبور &lt;b&gt;هرگز&lt;/b&gt; در بکاپ یا اشتراک‌گذاری ذخیره نمی‌شود.</string>
     <string name="minab_faq_v98_best_failover_title">«بهترین سرور» و «تغییر خودکار سرور» (Auto-failover) چطور کار می‌کنند؟</string>
@@ -449,5 +449,19 @@
     <string name="minab_real_checking_url">متصل شد · در حال بررسی %1$s…</string>
     <string name="minab_real_waiting_network">در انتظار بازگشت وای‌فای / اینترنت…</string>
     <string name="minab_bulk_home_fab_desc">بازگشت به صفحه اصلی</string>
+    <string name="minab_whats_new">تغییرات این نسخه</string>
+    <string name="minab_wrap_groups_title">چندردیفه</string>
+    <string name="minab_wrap_groups_hint">نمایش گروه‌ها در چند ردیف</string>
+    <string name="minab_history_star_working">ستاره‌دار کردن سالم‌ها</string>
+    <string name="minab_history_starred_toast">%1$d سرور سالم ستاره‌دار شد</string>
+    <string name="minab_import_more">افزودن بیشتر</string>
+    <string name="minab_import_stat_added">افزوده‌شده</string>
+    <string name="minab_import_stat_skipped">ردشده</string>
+    <string name="minab_import_stat_failed">ناموفق</string>
+    <string name="minab_today_btn">امروز</string>
+    <string name="minab_update_no_notes">توضیحاتی برای این نسخه ثبت نشده است.</string>
+    <string name="minab_history_copy_working">کپی سرورهای سالم</string>
+    <string name="minab_history_share_working">اشتراک‌گذاری سالم‌ها (.zip)</string>
+    <string name="minab_history_add_group_working">افزودن سالم‌ها به گروه</string>
 
 </resources>

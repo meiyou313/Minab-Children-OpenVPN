@@ -38,6 +38,7 @@ public final class MinabUpdateChecker {
     private static final String KEY_LATEST_TAG = "latest_tag";
     private static final String KEY_RELEASE_URL = "release_url";
     private static final String KEY_ASSET_URL = "asset_url";
+    private static final String KEY_RELEASE_NOTES = "release_notes";
     private static final String KEY_CHECKED_AT = "checked_at";
     private static final long CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000; // 24 h
     private static final int HTTP_TIMEOUT_MS = 10000;
@@ -50,11 +51,13 @@ public final class MinabUpdateChecker {
         final String tag;
         final String releaseUrl;
         final String apkAssetUrl;
+        final String releaseNotes;
 
-        ReleaseMeta(String tag, String releaseUrl, String apkAssetUrl) {
+        ReleaseMeta(String tag, String releaseUrl, String apkAssetUrl, String releaseNotes) {
             this.tag = tag;
             this.releaseUrl = releaseUrl;
             this.apkAssetUrl = apkAssetUrl;
+            this.releaseNotes = releaseNotes;
         }
     }
 
@@ -134,6 +137,13 @@ public final class MinabUpdateChecker {
         return getLatestReleaseUrl(context);
     }
 
+    /** Cached release notes markdown/text for the latest detected release, if any. */
+    public static String getReleaseNotes(Context context) {
+        if (context == null) return "";
+        String notes = prefs(context.getApplicationContext()).getString(KEY_RELEASE_NOTES, "");
+        return notes != null ? notes.trim() : "";
+    }
+
     /** Open the specific latest release page on GitHub (where Assets live). */
     public static void openLatestRelease(Context context) {
         openUrl(context, getLatestReleaseUrl(context));
@@ -189,6 +199,11 @@ public final class MinabUpdateChecker {
                 } else {
                     ed.remove(KEY_ASSET_URL);
                 }
+                if (meta.releaseNotes != null && !meta.releaseNotes.isEmpty()) {
+                    ed.putString(KEY_RELEASE_NOTES, meta.releaseNotes);
+                } else {
+                    ed.remove(KEY_RELEASE_NOTES);
+                }
                 ed.apply();
             } else {
                 latestTag = force ? null : prefs(appContext).getString(KEY_LATEST_TAG, null);
@@ -219,6 +234,7 @@ public final class MinabUpdateChecker {
             String tag = first.optString("tag_name", null);
             if (tag == null || tag.isEmpty()) return null;
             String htmlUrl = first.optString("html_url", null);
+            String notes = first.optString("body", "").trim();
             String apkUrl = null;
             JSONArray assets = first.optJSONArray("assets");
             if (assets != null) {
@@ -236,7 +252,7 @@ public final class MinabUpdateChecker {
             if (htmlUrl == null || htmlUrl.isEmpty()) {
                 htmlUrl = RELEASES_URL + "/tag/" + Uri.encode(tag);
             }
-            return new ReleaseMeta(tag, htmlUrl, apkUrl);
+            return new ReleaseMeta(tag, htmlUrl, apkUrl, notes);
         } finally {
             conn.disconnect();
         }
@@ -271,7 +287,7 @@ public final class MinabUpdateChecker {
                     if (!tag.isEmpty()) {
                         reader.close();
                         String releaseUrl = RELEASES_URL + "/tag/" + Uri.encode(tag);
-                        return new ReleaseMeta(tag, releaseUrl, null);
+                        return new ReleaseMeta(tag, releaseUrl, null, "");
                     }
                 }
             }

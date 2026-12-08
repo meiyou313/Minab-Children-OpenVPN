@@ -9,7 +9,9 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:fontFamily="@font/vazirmatn"
+    android:paddingStart="12dp"
     android:paddingTop="8dp"
+    android:paddingEnd="32dp"
     android:paddingBottom="8dp"
     android:textColor="@color/minab_text_primary"
     android:textSize="13sp" />

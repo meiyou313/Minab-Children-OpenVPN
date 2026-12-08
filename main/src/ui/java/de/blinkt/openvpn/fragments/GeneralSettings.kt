@@ -23,6 +23,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
@@ -162,16 +164,13 @@ class GeneralSettings : Fragment() {
 
     private fun wireAppearance(ctx: Context, root: View) {
         themeSystemBtn?.setOnClickListener {
-            MinabUiPrefs.setThemeMode(ctx, MinabUiPrefs.THEME_SYSTEM)
-            applyThemeSegmentUi(ctx)
+            switchThemeSmooth(ctx, MinabUiPrefs.THEME_SYSTEM)
         }
         themeLightBtn?.setOnClickListener {
-            MinabUiPrefs.setThemeMode(ctx, MinabUiPrefs.THEME_LIGHT)
-            applyThemeSegmentUi(ctx)
+            switchThemeSmooth(ctx, MinabUiPrefs.THEME_LIGHT)
         }
         themeDarkBtn?.setOnClickListener {
-            MinabUiPrefs.setThemeMode(ctx, MinabUiPrefs.THEME_DARK)
-            applyThemeSegmentUi(ctx)
+            switchThemeSmooth(ctx, MinabUiPrefs.THEME_DARK)
         }
         root.findViewById<View>(R.id.minab_settings_language_row)?.setOnClickListener {
             showLanguagePickerDialog()
@@ -317,19 +316,16 @@ class GeneralSettings : Fragment() {
             }
         }
         root.findViewById<View>(R.id.minab_settings_update_row)?.setOnClickListener {
-            val tag = minabLatestTag
-            if (tag != null && MinabUpdateChecker.isNewer(BuildConfig.VERSION_NAME, tag)) {
-                MinabUpdateChecker.openLatestRelease(ctx)
-            } else {
-                updateSummaryView?.text = getString(R.string.minab_update_checking)
-                refreshUpdateSummary(true)
-            }
+            showUpdateCheckDialog(ctx)
         }
         root.findViewById<View>(R.id.minab_settings_faq_row)?.setOnClickListener {
             (activity as? MainActivity)?.showFaq()
         }
         root.findViewById<View>(R.id.minab_settings_openvpn_log_row)?.setOnClickListener {
-            startActivity(Intent(ctx, LogWindow::class.java))
+            startActivity(
+                Intent(ctx, MinabDiagnosticsActivity::class.java)
+                    .putExtra(MinabDiagnosticsActivity.EXTRA_INITIAL_TAB, MinabDiagnosticsActivity.TAB_OVPNLOG)
+            )
         }
         root.findViewById<View>(R.id.minab_settings_crash_row)?.setOnClickListener {
             startActivity(Intent(ctx, MinabDiagnosticsActivity::class.java))
@@ -656,6 +652,148 @@ class GeneralSettings : Fragment() {
             }
         }
         return applist.toString()
+    }
+
+    private fun switchThemeSmooth(ctx: Context, mode: String) {
+        if (MinabUiPrefs.getThemeMode(ctx) == mode) {
+            applyThemeSegmentUi(ctx)
+            return
+        }
+        val v = view
+        if (v != null && isAdded) {
+            v.animate().cancel()
+            v.animate()
+                .alpha(0.35f)
+                .setDuration(110L)
+                .withEndAction {
+                    if (context != null) {
+                        MinabUiPrefs.setThemeMode(ctx, mode)
+                        applyThemeSegmentUi(ctx)
+                        v.animate().alpha(1f).setDuration(160L).start()
+                    }
+                }
+                .start()
+        } else {
+            MinabUiPrefs.setThemeMode(ctx, mode)
+            applyThemeSegmentUi(ctx)
+        }
+    }
+
+    private fun showUpdateCheckDialog(ctx: Context) {
+        val density = ctx.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+        }
+
+        val statusRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val spinner = ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall).apply {
+            setPadding(0, 0, dp(10), 0)
+        }
+        val statusText = TextView(ctx).apply {
+            text = getString(R.string.minab_update_checking)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(ctx, R.color.minab_text_primary))
+        }
+        statusRow.addView(spinner)
+        statusRow.addView(statusText)
+        root.addView(statusRow)
+
+        val notesHeader = TextView(ctx).apply {
+            text = getString(R.string.minab_whats_new)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(ctx, R.color.minab_accent))
+            setPadding(0, dp(12), 0, dp(6))
+            visibility = View.GONE
+        }
+        root.addView(notesHeader)
+
+        val notesScroll = ScrollView(ctx).apply {
+            visibility = View.GONE
+            setBackgroundResource(R.drawable.minab_live_stats_bg)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val notesBody = TextView(ctx).apply {
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(ctx, R.color.minab_text_secondary))
+        }
+        notesScroll.addView(notesBody)
+        root.addView(
+            notesScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(190)
+            )
+        )
+
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle(R.string.minab_check_update)
+            .setView(root)
+            .setPositiveButton(R.string.minab_about_open_releases) { _, _ ->
+                MinabUpdateChecker.openLatestRelease(ctx)
+            }
+            .setNegativeButton(android.R.string.ok, null)
+            .create()
+
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
+
+        updateSummaryView?.text = getString(R.string.minab_update_checking)
+        MinabUpdateChecker.check(ctx, true) { latest, available ->
+            if (!isAdded || !dialog.isShowing) return@check
+            minabLatestTag = latest
+            spinner.visibility = View.GONE
+
+            val summaryStr = when {
+                latest == null -> getString(R.string.minab_update_failed)
+                available -> getString(R.string.minab_about_update_ready, latest)
+                else -> getString(R.string.minab_about_up_to_date, BuildConfig.VERSION_NAME)
+            }
+            statusText.text = summaryStr
+            statusText.setTextColor(
+                ContextCompat.getColor(
+                    ctx,
+                    if (latest == null) R.color.minab_danger else R.color.minab_connected
+                )
+            )
+            updateSummaryView?.text = when {
+                latest == null -> getString(R.string.minab_update_failed)
+                available -> getString(R.string.minab_update_available_short, latest)
+                else -> getString(R.string.minab_update_none, BuildConfig.VERSION_NAME)
+            }
+
+            val notes = MinabUpdateChecker.getReleaseNotes(ctx)
+            if (latest != null && (notes.isNotEmpty() || available)) {
+                notesHeader.visibility = View.VISIBLE
+                notesScroll.visibility = View.VISIBLE
+                notesBody.text = if (notes.isNotEmpty()) notes else getString(R.string.minab_update_no_notes)
+            }
+
+            val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            if (latest != null) {
+                posBtn?.visibility = View.VISIBLE
+                if (available) {
+                    posBtn?.text = getString(R.string.minab_about_download_latest, latest)
+                    posBtn?.setOnClickListener {
+                        dialog.dismiss()
+                        MinabUpdateChecker.openLatestApkDownload(ctx)
+                    }
+                } else {
+                    posBtn?.setText(R.string.minab_about_open_release_assets)
+                    posBtn?.setOnClickListener {
+                        dialog.dismiss()
+                        MinabUpdateChecker.openLatestRelease(ctx)
+                    }
+                }
+            }
+            MinabProfileBus.notifyChanged()
+        }
     }
 
     private fun refreshUpdateSummary(force: Boolean) {

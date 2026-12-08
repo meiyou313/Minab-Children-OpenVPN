@@ -483,21 +483,70 @@
         android:text="@string/minab_best_server"
         android:textSize="11sp" />
 
-    <HorizontalScrollView
-        android:id="@+id/minab_category_chips_scroll"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:clipChildren="true"
-        android:clipToPadding="true"
-        android:scrollbars="none">
+        android:gravity="top"
+        android:orientation="horizontal">
 
         <LinearLayout
-            android:id="@+id/minab_category_chips"
+            android:id="@+id/minab_wrap_groups_toggle"
             android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/minab_chip_bg"
+            android:clickable="true"
+            android:contentDescription="@string/minab_wrap_groups_hint"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_minab_grid"
+                android:tint="@color/minab_text_secondary" />
+
+            <CheckBox
+                android:id="@+id/minab_wrap_groups_checkbox"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:buttonTint="@color/minab_accent"
+                android:clickable="false"
+                android:focusable="false"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:scaleX="0.82"
+                android:scaleY="0.82" />
+        </LinearLayout>
+
+        <HorizontalScrollView
+            android:id="@+id/minab_category_chips_scroll"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+            android:layout_weight="1"
+            android:clipChildren="true"
+            android:clipToPadding="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/minab_category_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <de.blinkt.openvpn.minab.MinabFlowLayout
+            android:id="@+id/minab_category_chips_flow"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"

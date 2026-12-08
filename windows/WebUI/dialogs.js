@@ -102,6 +102,9 @@
     terminal: (s = 15) => svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>', s),
     bug: (s = 15) => svg('<rect x="8" y="6" width="8" height="14" rx="4"/><path d="m19 7-3 2"/><path d="m5 7 3 2"/><path d="m19 19-3-2"/><path d="m5 19 3-2"/><path d="M20 13h-4"/><path d="M4 13h4"/><path d="m10 4 1 2"/><path d="m14 4-1 2"/>', s),
     fastForward: (s = 15) => svg('<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>', s),
+    grid: (s = 14) => svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>', s),
+    chevronDown: (s = 14) => svg('<polyline points="6 9 12 15 18 9"/>', s),
+    download: (s = 15) => svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>', s),
     check: (s = 13) => svg('<polyline points="20 6 9 17 4 12"/>', s),
     close: (s = 12) => svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>', s),
   };
@@ -620,10 +623,120 @@
       await loadAndRender();
     },
 
-    async showTestHistory(onConnect, onRefresh) {
+    async showTestHistory(onConnect, onRefresh, stateCategories) {
       let netFilter = "__all__";
       const prefKey = "minab_history_hide_zero";
       let hideZero = localStorage.getItem(prefKey) !== "false";
+
+      const showRunServers = (run) => {
+        const results = run?.results || [];
+        const working = results.filter((x) => x.passed);
+        const workingUuids = working.map((x) => x.uuid).filter(Boolean);
+        openModal({
+          title: esc(`${run.isRealTest ? "Real Test" : "Ping Test"} · ${run.networkLabel || "Network"}`),
+          bodyHtml: `
+            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">
+              ${esc(new Date(run.TimestampMs || run.timestampMs).toLocaleString())} · ${esc(t("minab_history_summary_fmt", "%1$d working of %2$d tested", run.workingCount, run.testedCount))}
+            </div>
+            ${working.length > 0 ? `
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+                <button class="btn btn-outline btn-sm" id="hs-addgrp">${I.folder(13)} <span>${esc(t("minab_add_to_group_short", "Add to group"))}</span></button>
+                <button class="btn btn-outline btn-sm" id="hs-star">${I.star(true, 13)} <span>${esc(t("minab_history_star_working", "Star working"))}</span></button>
+                <button class="btn btn-outline btn-sm" id="hs-share">${I.share(13)} <span>${esc(t("minab_configs_share_short", "Export"))}</span></button>
+                <button class="btn btn-outline btn-sm" id="hs-copy">${I.copy(13)} <span>${esc(t("minab_diag_copy", "Copy"))}</span></button>
+              </div>` : ""}
+            <div style="max-height:310px;overflow-y:auto;">
+              ${results.length === 0
+                ? `<div style="padding:16px;text-align:center;color:var(--text-secondary);">${esc(t("minab_history_none_working", "No servers recorded."))}</div>`
+                : results.map((item) => `
+                  <div class="setting-row" style="cursor:${item.passed ? "pointer" : "default"};" ${item.passed ? `data-hs-conn="${esc(item.uuid)}"` : ""}>
+                    <div class="setting-info">
+                      <div class="setting-title" style="color:${item.passed ? "var(--text-primary)" : "var(--text-secondary)"};">${esc(item.name || item.uuid)}</div>
+                      <div class="setting-sub">${esc(item.category || "")}</div>
+                    </div>
+                    <span class="badge ${item.passed ? "fast" : "fail"}">${item.passed ? `${item.ms} ms` : esc(t("minab_real_blocked", "Failed"))}</span>
+                  </div>`).join("")}
+            </div>
+          `,
+          buttonsHtml: `
+            <button class="btn btn-outline" id="hs-back">${esc(t("back", "Back"))}</button>
+            <button class="btn btn-primary" id="dlg-close">${esc(t("close", "Close"))}</button>
+          `,
+          onBind: () => {
+            document.getElementById("hs-back").onclick = () => renderHistory();
+            document.getElementById("dlg-close").onclick = closeModal;
+            modalRoot().querySelectorAll("[data-hs-conn]").forEach((row) => {
+              row.onclick = async () => {
+                const u = row.getAttribute("data-hs-conn");
+                closeModal();
+                await onConnect(u);
+              };
+            });
+            const addGrpBtn = document.getElementById("hs-addgrp");
+            if (addGrpBtn) {
+              addGrpBtn.onclick = () => {
+                const cats = (typeof stateCategories === "function" ? stateCategories() : [])
+                  .map((c) => c.name)
+                  .filter((c) => c && c !== "Uncategorized");
+                const opts = [
+                  { value: "__new__", label: `+ ${t("minab_new_group", "New group…")}` },
+                  ...cats.map((c) => ({ value: c, label: c })),
+                ];
+                this.picker({
+                  title: t("minab_add_to_group_short", "Add to group"),
+                  options: opts,
+                  onSelect: (o) => {
+                    const applyGroup = async (grp) => {
+                      if (!grp) return;
+                      await window.MinabBridge.call("addToGroup", { uuids: workingUuids, group: grp });
+                      MinabToast(t("minab_added_to_group", "Added %1$d servers to %2$s", workingUuids.length, grp));
+                      await onRefresh();
+                      showRunServers(run);
+                    };
+                    if (o.value === "__new__") {
+                      this.prompt({
+                        title: t("minab_new_group", "New group"),
+                        onSubmit: (v) => applyGroup(v),
+                      });
+                    } else {
+                      applyGroup(o.value);
+                    }
+                  },
+                });
+              };
+            }
+            const starBtn = document.getElementById("hs-star");
+            if (starBtn) {
+              starBtn.onclick = async () => {
+                await window.MinabBridge.call("setFavoritesBulk", { uuids: workingUuids, favorite: true });
+                MinabToast(t("minab_history_starred_toast", "Starred %1$d working servers", workingUuids.length));
+                await onRefresh();
+              };
+            }
+            const shareBtn = document.getElementById("hs-share");
+            if (shareBtn) {
+              shareBtn.onclick = async () => {
+                const res = await window.MinabBridge.call("saveBackup", {
+                  scopeType: "custom",
+                  scopeLabel: "Working",
+                  uuids: workingUuids,
+                  isShare: true,
+                });
+                if (res?.saved) MinabToast(t("minab_backup_saved", "Saved %1$d servers", res.count || workingUuids.length));
+              };
+            }
+            const copyBtn = document.getElementById("hs-copy");
+            if (copyBtn) {
+              copyBtn.onclick = async () => {
+                const txt = working.map((w) => `${w.name} (${w.ms} ms)`).join("\n");
+                await window.MinabBridge.call("copyText", { text: txt });
+                MinabToast(t("minab_diag_copied", "Copied"));
+              };
+            }
+          },
+        });
+      };
+
       const renderHistory = async () => {
         const runs = await window.MinabBridge.call("getTestHistory");
         const nets = Array.from(new Set(runs.map((r) => r.networkLabel || "Other")));
@@ -654,14 +767,15 @@
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                   <div>
                     <div style="font-weight:700;font-size:12.5px;">${r.isRealTest ? "Real Test" : "Ping Test"} · ${esc(r.networkLabel)}</div>
-                    <div style="font-size:11px;color:var(--text-secondary);">${new Date(r.TimestampMs || r.timestampMs).toLocaleString()} · ${esc(t("minab_history_summary_fmt", "%1$d working of %2$d tested", r.workingCount, r.testedCount))}</div>
+                    <div style="font-size:11.5px;color:var(--text-secondary);">${new Date(r.TimestampMs || r.timestampMs).toLocaleString()} · ${esc(t("minab_history_summary_fmt", "%1$d working of %2$d tested", r.workingCount, r.testedCount))}</div>
                   </div>
                   <button class="row-icon-btn" data-hdel="${esc(r.id)}" title="Delete" style="color:var(--danger);">${I.trash(14)}</button>
                 </div>
-                <div style="display:flex;gap:6px;margin-top:8px;">
-                  <button class="btn btn-outline btn-sm" style="flex:1;" data-hren="${esc(r.networkFingerprint)}" data-hcur="${esc(r.networkLabel)}">${I.edit(13)} <span>${esc(t("minab_history_rename_network", "Name network"))}</span></button>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  <button class="btn btn-outline btn-sm" style="flex:1;" data-hren="${esc(r.networkFingerprint)}" data-hcur="${esc(r.networkLabel)}">${I.edit(13)} <span>${esc(t("minab_history_rename_network", "Network"))}</span></button>
+                  <button class="btn btn-outline btn-sm" style="flex:1;" data-hview="${esc(r.id)}">${esc(t("minab_history_servers_btn", "Servers"))}</button>
                   <button class="btn btn-outline btn-sm" style="flex:1;" data-happly="${esc(r.id)}">${esc(t("minab_history_apply", "Apply"))}</button>
-                  <button class="btn btn-primary btn-sm" style="flex:1;" data-hconn="${esc(r.id)}">${esc(t("minab_history_connect_best", "Connect best"))}</button>
+                  <button class="btn btn-primary btn-sm" style="flex:1;" data-hconn="${esc(r.id)}">${esc(t("minab_history_connect_best", "Connect"))}</button>
                 </div>
               </div>`
               )
@@ -702,6 +816,12 @@
                 });
               };
             });
+            modalRoot().querySelectorAll("[data-hview]").forEach((b) => {
+              b.onclick = () => {
+                const run = runs.find((x) => x.id === b.getAttribute("data-hview"));
+                if (run) showRunServers(run);
+              };
+            });
             modalRoot().querySelectorAll("[data-happly]").forEach((b) => {
               b.onclick = async () => {
                 const res = await window.MinabBridge.call("applyHistoryRun", { runId: b.getAttribute("data-happly") });
@@ -726,6 +846,88 @@
         });
       };
       await renderHistory();
+    },
+
+    showUpdateModal({ getState, onRecheck, onOpenUrl }) {
+      const render = () => {
+        const { checking, result, currentVersion } = getState();
+        const notes = (result?.releaseNotes || "").trim();
+        let statusHtml = "";
+        if (checking) {
+          statusHtml = `<div style="display:flex;align-items:center;gap:10px;padding:12px 0;"><span class="spinner indigo"></span><span style="font-weight:600;">${esc(t("minab_update_checking", "Checking GitHub for updates…"))}</span></div>`;
+        } else if (result?.failed) {
+          statusHtml = `<div class="scope-box scope-amber">${esc(t("minab_update_failed", "Could not connect to GitHub."))}</div>`;
+        } else if (result?.updateAvailable) {
+          statusHtml = `
+            <div class="scope-box scope-green">${esc(t("minab_about_update_ready", "New version %1$s is available!", result.latestTag))}</div>
+            ${notes ? `
+              <div style="font-size:12px;font-weight:700;margin-top:6px;">${esc(t("minab_whats_new", "What's new in %1$s", result.latestTag))}</div>
+              <div class="release-notes-box">${esc(notes)}</div>` : ""}`;
+        } else {
+          statusHtml = `
+            <div class="scope-box" style="background:var(--stat-bg);color:var(--text-primary);border:1px solid var(--divider);">${esc(t("minab_about_up_to_date", "You are up to date (%1$s).", currentVersion || ""))}</div>
+            ${notes && result?.latestTag ? `
+              <div style="font-size:12px;font-weight:700;margin-top:6px;">${esc(t("minab_whats_new", "Release notes (%1$s)", result.latestTag))}</div>
+              <div class="release-notes-box">${esc(notes)}</div>` : ""}`;
+        }
+
+        const btns = [
+          `<button class="btn btn-outline" id="upd-close">${esc(t("close", "Close"))}</button>`,
+          !checking ? `<button class="btn btn-outline" id="upd-recheck">${I.refresh(13)} <span>${esc(t("minab_check_update", "Check again"))}</span></button>` : "",
+          !checking && result?.updateAvailable && result?.downloadUrl
+            ? `<button class="btn btn-primary" id="upd-dl">${I.download(14)} <span>${esc(t("minab_about_download_latest", "Download %1$s", result.latestTag))}</span></button>`
+            : "",
+        ].filter(Boolean).join("");
+
+        openModal({
+          title: esc(t("minab_about_update_card_title", "App updates")),
+          bodyHtml: statusHtml,
+          buttonsHtml: btns,
+          onBind: () => {
+            document.getElementById("upd-close").onclick = closeModal;
+            const rc = document.getElementById("upd-recheck");
+            if (rc) rc.onclick = async () => { await onRecheck(); if (document.getElementById("upd-close")) render(); };
+            const dl = document.getElementById("upd-dl");
+            if (dl) dl.onclick = () => onOpenUrl(result.downloadUrl || result.releaseUrl);
+          },
+        });
+      };
+      render();
+      return render;
+    },
+
+    showImportSuccessPopup(summary, { onGoHome, onImportMore }) {
+      openModal({
+        title: esc(t("minab_bulk_done_title", "Configs added successfully")),
+        bodyHtml: `
+          <div style="text-align:center;">
+            <div class="import-hero-badge">${I.check(26)}</div>
+            <div style="font-size:15px;font-weight:700;color:var(--text-primary);">${esc(t("minab_bulk_done_title", "Configs added successfully"))}</div>
+            <div class="import-stat-grid">
+              <div class="import-stat-pill">
+                <div style="font-size:16px;font-weight:700;color:var(--connected);">${summary.imported || 0}</div>
+                <div style="font-size:11px;color:var(--text-secondary);">${esc(t("minab_import_stat_added", "Added"))}</div>
+              </div>
+              <div class="import-stat-pill">
+                <div style="font-size:16px;font-weight:700;color:var(--busy);">${summary.skipped || 0}</div>
+                <div style="font-size:11px;color:var(--text-secondary);">${esc(t("minab_import_stat_skipped", "Skipped"))}</div>
+              </div>
+              <div class="import-stat-pill">
+                <div style="font-size:16px;font-weight:700;color:var(--danger);">${summary.failed || 0}</div>
+                <div style="font-size:11px;color:var(--text-secondary);">${esc(t("minab_import_stat_failed", "Failed"))}</div>
+              </div>
+            </div>
+          </div>
+        `,
+        buttonsHtml: `
+          <button class="btn btn-outline" id="imp-more">${esc(t("minab_import_more", "Import more"))}</button>
+          <button class="btn btn-primary" id="imp-home">${esc(t("minab_bulk_back_home", "Go to Home"))}</button>
+        `,
+        onBind: () => {
+          document.getElementById("imp-more").onclick = () => { closeModal(); if (onImportMore) onImportMore(); };
+          document.getElementById("imp-home").onclick = () => { closeModal(); if (onGoHome) onGoHome(); };
+        },
+      });
     },
 
     showManageGroupsForServer(profile, state, onDone) {

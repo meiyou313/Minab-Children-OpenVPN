@@ -12,23 +12,29 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import de.blinkt.openvpn.R;
+import de.blinkt.openvpn.minab.MinabProfileBus;
 import de.blinkt.openvpn.minab.MinabUpdateChecker;
 
 public class AboutFragment extends Fragment implements View.OnClickListener {
 
     private View mUpdateCard;
     private View mProgressRow;
+    private View mUpdateNotesBox;
     private TextView mUpdateBadge;
     private TextView mUpdateStatus;
+    private TextView mUpdateNotesBody;
     private Button mCheckButton;
     private Button mDownloadButton;
     private Button mAssetsButton;
+    private TextView mFeaturesBody;
+    private ImageView mFeaturesChevron;
     private String mInstalledVersion = "";
 
     @Override
@@ -54,9 +60,24 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             mProgressRow = v.findViewById(R.id.minab_update_progress_row);
             mUpdateBadge = v.findViewById(R.id.minab_update_badge_pill);
             mUpdateStatus = v.findViewById(R.id.minab_update_status);
+            mUpdateNotesBox = v.findViewById(R.id.minab_update_notes_box);
+            mUpdateNotesBody = v.findViewById(R.id.minab_update_notes_body);
             mCheckButton = v.findViewById(R.id.minab_about_check_update);
             mDownloadButton = v.findViewById(R.id.minab_about_download_btn);
             mAssetsButton = v.findViewById(R.id.minab_about_assets_btn);
+            mFeaturesBody = v.findViewById(R.id.minab_about_text_view);
+            mFeaturesChevron = v.findViewById(R.id.minab_about_features_chevron);
+
+            View featuresHeader = v.findViewById(R.id.minab_about_features_header);
+            if (featuresHeader != null && mFeaturesBody != null) {
+                featuresHeader.setOnClickListener(view -> {
+                    boolean show = mFeaturesBody.getVisibility() != View.VISIBLE;
+                    mFeaturesBody.setVisibility(show ? View.VISIBLE : View.GONE);
+                    if (mFeaturesChevron != null) {
+                        mFeaturesChevron.animate().rotation(show ? 180f : 0f).setDuration(150L).start();
+                    }
+                });
+            }
 
             if (mDownloadButton != null) {
                 mDownloadButton.setOnClickListener(view ->
@@ -98,6 +119,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
         if (mCheckButton != null) mCheckButton.setEnabled(false);
         if (mProgressRow != null) mProgressRow.setVisibility(View.VISIBLE);
         if (mUpdateStatus != null) mUpdateStatus.setVisibility(View.GONE);
+        if (mUpdateNotesBox != null) mUpdateNotesBox.setVisibility(View.GONE);
         if (mDownloadButton != null) mDownloadButton.setVisibility(View.GONE);
         if (mAssetsButton != null) mAssetsButton.setVisibility(View.GONE);
 
@@ -106,6 +128,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             if (mCheckButton != null) mCheckButton.setEnabled(true);
             if (mProgressRow != null) mProgressRow.setVisibility(View.GONE);
             renderUpdateState(latestTag, available, true);
+            MinabProfileBus.notifyChanged();
         });
     }
 
@@ -113,8 +136,10 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
         if (!isAdded() || mUpdateStatus == null) return;
         if (mProgressRow != null) mProgressRow.setVisibility(View.GONE);
 
+        String notes = getContext() != null ? MinabUpdateChecker.getReleaseNotes(requireContext()) : "";
         if (latestTag == null) {
             if (mUpdateBadge != null) mUpdateBadge.setVisibility(View.GONE);
+            if (mUpdateNotesBox != null) mUpdateNotesBox.setVisibility(View.GONE);
             if (mDownloadButton != null) mDownloadButton.setVisibility(View.GONE);
             if (mAssetsButton != null) mAssetsButton.setVisibility(View.GONE);
             if (mUpdateCard != null) mUpdateCard.setBackgroundResource(R.drawable.minab_card_bg);
@@ -136,6 +161,10 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             mUpdateStatus.setText(getString(R.string.minab_about_update_ready, latestTag));
             mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_connected));
             mUpdateStatus.setVisibility(View.VISIBLE);
+            if (mUpdateNotesBox != null && mUpdateNotesBody != null) {
+                mUpdateNotesBody.setText(!notes.isEmpty() ? notes : getString(R.string.minab_update_no_notes));
+                mUpdateNotesBox.setVisibility(View.VISIBLE);
+            }
             if (mDownloadButton != null) {
                 mDownloadButton.setText(getString(R.string.minab_about_download_latest, latestTag));
                 mDownloadButton.setVisibility(View.VISIBLE);
@@ -149,6 +178,14 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             mUpdateStatus.setText(getString(R.string.minab_about_up_to_date, mInstalledVersion));
             mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_connected));
             mUpdateStatus.setVisibility(View.VISIBLE);
+            if (mUpdateNotesBox != null && mUpdateNotesBody != null) {
+                if (!notes.isEmpty()) {
+                    mUpdateNotesBody.setText(notes);
+                    mUpdateNotesBox.setVisibility(View.VISIBLE);
+                } else {
+                    mUpdateNotesBox.setVisibility(View.GONE);
+                }
+            }
             if (mDownloadButton != null) mDownloadButton.setVisibility(View.GONE);
             if (mAssetsButton != null) mAssetsButton.setVisibility(View.GONE);
         }

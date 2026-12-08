@@ -11,9 +11,11 @@
 package de.blinkt.openvpn.activities
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -21,12 +23,15 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
@@ -633,8 +638,119 @@ class BulkImportActivity : BaseActivity() {
                 }
                 refreshCategorySpinner(selectedCategory)
                 MinabProfileBus.notifyChanged()
+                if (isSuccess && !isFinishing && !isDestroyed) {
+                    showImportSuccessPopup(
+                        imported = result.imported,
+                        skipped = result.skippedDuplicates,
+                        failed = result.failed,
+                        summaryText = summary
+                    )
+                }
             }
         }
+    }
+
+    private fun showImportSuccessPopup(
+        imported: Int,
+        skipped: Int,
+        failed: Int,
+        summaryText: String
+    ) {
+        if (isFinishing || isDestroyed) return
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(22), dp(22), dp(14))
+        }
+
+        val badgeIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_minab_check_circle)
+            setColorFilter(ContextCompat.getColor(this@BulkImportActivity, R.color.minab_connected))
+            setBackgroundResource(R.drawable.minab_live_stats_bg)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+        }
+        root.addView(badgeIcon)
+
+        val titleView = TextView(this).apply {
+            text = getString(R.string.minab_bulk_done_title)
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@BulkImportActivity, R.color.minab_text_primary))
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        root.addView(titleView)
+
+        val summaryView = TextView(this).apply {
+            text = summaryText
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@BulkImportActivity, R.color.minab_text_secondary))
+            setPadding(0, 0, 0, dp(14))
+        }
+        root.addView(summaryView)
+
+        val statsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        fun addStatPill(labelRes: Int, count: Int, colorRes: Int, marginRight: Int) {
+            val pill = LinearLayout(this@BulkImportActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.minab_live_stats_bg)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = marginRight
+                }
+            }
+            pill.addView(TextView(this@BulkImportActivity).apply {
+                text = count.toString()
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(ContextCompat.getColor(this@BulkImportActivity, colorRes))
+            })
+            pill.addView(TextView(this@BulkImportActivity).apply {
+                text = getString(labelRes)
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(ContextCompat.getColor(this@BulkImportActivity, R.color.minab_text_secondary))
+            })
+            statsRow.addView(pill)
+        }
+
+        addStatPill(R.string.minab_import_stat_added, imported, R.color.minab_connected, dp(6))
+        addStatPill(R.string.minab_import_stat_skipped, skipped, R.color.minab_text_secondary, dp(6))
+        addStatPill(
+            R.string.minab_import_stat_failed,
+            failed,
+            if (failed > 0) R.color.minab_danger else R.color.minab_text_secondary,
+            0
+        )
+        root.addView(statsRow)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(root)
+            .setPositiveButton(R.string.minab_bulk_back_home) { d, _ ->
+                d.dismiss()
+                finish()
+            }
+            .setNegativeButton(R.string.minab_import_more) { d, _ ->
+                d.dismiss()
+            }
+            .create()
+
+        dialog.show()
     }
 
     private fun showResultCard(success: Boolean, title: String, detail: String) {
@@ -801,9 +917,11 @@ class BulkImportActivity : BaseActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             var message: String
             var ok = false
+            var restoredCount = 0
             try {
                 val restore = MinabBackup.restoreBackup(this@BulkImportActivity, bytes)
                 ok = restore.error == null
+                restoredCount = restore.profilesRestored
                 message = if (restore.error != null) getString(R.string.minab_restore_failed)
                     else getString(R.string.minab_restore_done, restore.profilesRestored)
                 if (restore.imported > 0) setResult(Activity.RESULT_OK)
@@ -823,6 +941,14 @@ class BulkImportActivity : BaseActivity() {
                 updateFillSavedPill()
                 refreshCategorySpinner(selectedCategory)
                 MinabProfileBus.notifyChanged()
+                if (ok && !isFinishing && !isDestroyed) {
+                    showImportSuccessPopup(
+                        imported = restoredCount,
+                        skipped = 0,
+                        failed = 0,
+                        summaryText = message
+                    )
+                }
             }
         }
     }

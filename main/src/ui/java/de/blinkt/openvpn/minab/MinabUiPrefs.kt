@@ -18,6 +18,7 @@ object MinabUiPrefs {
     private const val PREFS_NAME = "MinabUiPrefs"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_LANGUAGE = "language_tag"
+    private const val KEY_WRAP_CHIPS = "wrap_group_chips"
 
     const val THEME_SYSTEM = "system"
     const val THEME_LIGHT = "light"
@@ -69,6 +70,15 @@ object MinabUiPrefs {
         }
         prefs(context).edit().putString(KEY_LANGUAGE, clean).apply()
         applyLanguageTag(clean)
+    }
+
+    @JvmStatic
+    fun isWrapGroupChips(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_WRAP_CHIPS, false)
+
+    @JvmStatic
+    fun setWrapGroupChips(context: Context, wrap: Boolean) {
+        prefs(context).edit().putBoolean(KEY_WRAP_CHIPS, wrap).apply()
     }
 
     @JvmStatic

@@ -212,7 +212,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
                     android:layout_marginTop="6dp"
-                    android:background="@drawable/minab_input_bg"
+                    android:background="@drawable/minab_spinner_bg"
                     android:paddingStart="6dp"
                     android:paddingEnd="6dp"
                     android:popupBackground="@drawable/minab_card_bg" />
@@ -414,7 +414,7 @@
                     android:layout_height="36dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:background="@drawable/minab_input_bg"
+                    android:background="@drawable/minab_spinner_bg"
                     android:popupBackground="@drawable/minab_card_bg" />
 
                 <Button
@@ -448,6 +448,7 @@
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="6dp"
+            android:layout_marginBottom="72dp"
             android:minHeight="40dp"
             android:text="@string/minab_bulk_back_home"
             android:textSize="13sp" />

@@ -39,6 +39,7 @@ public sealed class MainForm : Form
     private readonly string? _autoConnectUuid;
     private readonly bool _autoRealTest;
     private bool _allowExit;
+    private bool _webViewSuspended;
 
     public MainForm(
         AppController app,
@@ -235,6 +236,14 @@ public sealed class MainForm : Form
         }
     }
 
+    private async Task SuspendWebViewAsync()
+    {
+        if (_webViewSuspended || _webView?.CoreWebView2 == null) return;
+        _webViewSuspended = true;
+        try { await _webView.CoreWebView2.TrySuspendAsync(); }
+        catch { _webViewSuspended = false; }
+    }
+
     public void ShowAndFocus()
     {
         if (IsDisposed) return;
@@ -242,6 +251,12 @@ public sealed class MainForm : Form
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized)
             WindowState = FormWindowState.Normal;
+        if (_webViewSuspended && _webView?.CoreWebView2 != null)
+        {
+            try { _webView.CoreWebView2.Resume(); } catch { }
+            _webViewSuspended = false;
+            _bridge.PostMessage(new { eventName = "profilesChanged", payload = (object?)null });
+        }
         Activate();
     }
 
@@ -260,6 +275,7 @@ public sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
+            _ = SuspendWebViewAsync();
             return;
         }
 

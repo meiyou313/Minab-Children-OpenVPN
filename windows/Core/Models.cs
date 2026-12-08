@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.6-beta";
-    public const int VersionCode = 33;
+    public const string VersionName = "0.9.8.7-beta";
+    public const int VersionCode = 34;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";
@@ -180,6 +180,7 @@ public sealed class AppSettings
     public int WindowHeight { get; set; } = 830;
     public int WindowX { get; set; } = -1;
     public int WindowY { get; set; } = -1;
+    public bool WrapGroupChips { get; set; } = true;
 
     public List<string> BypassRoutes { get; set; } = new();
 
@@ -303,6 +304,8 @@ public sealed class UpdateCheckResult
     public string DownloadUrl { get; set; } = string.Empty;
     public string ReleaseUrl { get; set; } = AppConstants.ReleasesUrl;
     public string AssetName { get; set; } = string.Empty;
+    public string ReleaseNotes { get; set; } = string.Empty;
+    public string PublishedAt { get; set; } = string.Empty;
 }
 
 public sealed class ResultSnapshot
