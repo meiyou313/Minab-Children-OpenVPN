@@ -202,7 +202,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/vazirmatn"
                     android:text="@string/minab_whats_new"
-                    android:textColor="@color/minab_accent"
+                    android:textColor="@color/minab_teal"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 

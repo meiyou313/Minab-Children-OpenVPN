@@ -515,7 +515,7 @@
                 android:id="@+id/minab_wrap_groups_checkbox"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
-                android:buttonTint="@color/minab_accent"
+                android:buttonTint="@color/minab_teal"
                 android:clickable="false"
                 android:focusable="false"
                 android:minWidth="0dp"

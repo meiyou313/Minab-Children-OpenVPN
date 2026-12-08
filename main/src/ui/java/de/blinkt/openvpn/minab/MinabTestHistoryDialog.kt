@@ -234,7 +234,7 @@ object MinabTestHistoryDialog {
 
     private fun resolvePassedProfiles(
         context: Context,
-        passed: List<MinabTestHistory.TestItemResult>
+        passed: List<MinabTestHistory.ServerResultItem>
     ): List<VpnProfile> {
         val profiles = ArrayList<VpnProfile>(passed.size)
         for (item in passed) {
@@ -273,7 +273,7 @@ object MinabTestHistoryDialog {
                 MinabDialogs.showTextInput(
                     context = context,
                     title = context.getString(R.string.minab_new_category),
-                    hint = context.getString(R.string.minab_category_name_hint)
+                    hint = context.getString(R.string.minab_category_hint)
                 ) { name ->
                     val trimmed = name.trim()
                     if (trimmed.isNotEmpty()) {

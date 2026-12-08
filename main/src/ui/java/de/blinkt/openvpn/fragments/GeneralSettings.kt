@@ -708,7 +708,7 @@ class GeneralSettings : Fragment() {
             text = getString(R.string.minab_whats_new)
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(ContextCompat.getColor(ctx, R.color.minab_accent))
+            setTextColor(ContextCompat.getColor(ctx, R.color.minab_teal))
             setPadding(0, dp(12), 0, dp(6))
             visibility = View.GONE
         }
