@@ -534,4 +534,91 @@ public sealed class UnitTests
         Assert.Equal(string.Empty, same.ReleaseNotes);
         Assert.Equal(string.Empty, same.PublishedAt);
     }
+
+    [Fact]
+    public void OvpnParser_IncludeOnlySplitTunnel_AddsPullFilterMetricRouteAndSkipsBlockOutsideDns()
+    {
+        var p = OvpnParser.ParseOvpn(SampleOvpn, "split-test.ovpn");
+        var normalRuntime = OvpnParser.BuildRuntimeOvpn(p, 25341, null, null, includeOnlySplitTunnel: false);
+        Assert.Contains("block-outside-dns", normalRuntime);
+        Assert.DoesNotContain("pull-filter ignore \"redirect-gateway\"", normalRuntime);
+
+        var includeRuntime = OvpnParser.BuildRuntimeOvpn(p, 25341, null, null, includeOnlySplitTunnel: true);
+        Assert.Contains("pull-filter ignore \"redirect-gateway\"", includeRuntime);
+        Assert.Contains("pull-filter ignore \"route\"", includeRuntime);
+        Assert.Contains("route 0.0.0.0 0.0.0.0 vpn_gateway 9999", includeRuntime);
+        Assert.DoesNotContain("block-outside-dns", includeRuntime);
+    }
+
+    [Fact]
+    public void SplitTunnel_Helpers_MatchExePathsFilterPrivateIpsAndBuildValidUdpPacket()
+    {
+        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            WinDivertSplitTunnelService.NormalizeExePath(@"  ""C:\Program Files\Telegram Desktop\Telegram.exe""  "),
+            WinDivertSplitTunnelService.NormalizeExePath("chrome.exe")
+        };
+
+        Assert.True(WinDivertSplitTunnelService.MatchesSelectedApp(@"c:\program files\telegram desktop\telegram.exe", selected));
+        Assert.True(WinDivertSplitTunnelService.MatchesSelectedApp(@"C:\Program Files\Google\Chrome\Application\chrome.exe", selected));
+        Assert.False(WinDivertSplitTunnelService.MatchesSelectedApp(@"D:\Portable\Telegram.exe", selected));
+        Assert.False(WinDivertSplitTunnelService.MatchesSelectedApp(@"C:\Program Files\Mozilla Firefox\firefox.exe", selected));
+        Assert.False(WinDivertSplitTunnelService.MatchesSelectedApp(null, selected));
+
+        Assert.True(WinDivertSplitTunnelService.IsPrivateOrSpecialIpv4(0x0A000001));   // 10.0.0.1
+        Assert.True(WinDivertSplitTunnelService.IsPrivateOrSpecialIpv4(0xC0A80101));   // 192.168.1.1
+        Assert.True(WinDivertSplitTunnelService.IsPrivateOrSpecialIpv4(0xAC100001));   // 172.16.0.1
+        Assert.True(WinDivertSplitTunnelService.IsPrivateOrSpecialIpv4(0x7F000001));   // 127.0.0.1
+        Assert.False(WinDivertSplitTunnelService.IsPrivateOrSpecialIpv4(0x01010101));  // 1.1.1.1
+
+        uint srcIpNet = BitConverter.ToUInt32(new byte[] { 10, 8, 0, 2 });
+        uint dstIpNet = BitConverter.ToUInt32(new byte[] { 1, 1, 1, 1 });
+        byte[] payload = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF };
+        var pkt = WinDivertSplitTunnelService.BuildIpv4UdpPacket(srcIpNet, 54321, dstIpNet, 53, payload);
+        Assert.Equal(32, pkt.Length);
+        Assert.Equal(0x45, pkt[0]);
+        Assert.Equal(17, pkt[9]); // UDP
+        Assert.Equal((54321 >> 8) & 0xFF, pkt[20]);
+        Assert.Equal(54321 & 0xFF, pkt[21]);
+        Assert.Equal(0, pkt[22]);
+        Assert.Equal(53, pkt[23]);
+        Assert.Equal(payload, pkt[28..]);
+
+        Assert.Equal(System.Net.IPAddress.HostToNetworkOrder(7), WinDivertSplitTunnelService.EncodeUnicastIfIndex(7));
+    }
+
+    [Fact]
+    public void AppSettings_DefaultsWrapGroupChipsFalse_AndPersistsPerAppSettings()
+    {
+        var defaults = new AppSettings();
+        Assert.False(defaults.WrapGroupChips);
+        Assert.Equal("off", defaults.PerAppMode);
+        Assert.Empty(defaults.PerAppPaths);
+        Assert.True(defaults.PerAppRouteDns);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "minab_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new StorageService(tempDir);
+            var saved = new AppSettings
+            {
+                WrapGroupChips = false,
+                PerAppMode = "include",
+                PerAppPaths = new List<string> { @"C:\Apps\Telegram.exe" },
+                PerAppRouteDns = false
+            };
+            store.SaveSettings(saved);
+            var reloaded = store.LoadSettings();
+            Assert.False(reloaded.WrapGroupChips);
+            Assert.Equal("include", reloaded.PerAppMode);
+            Assert.Single(reloaded.PerAppPaths);
+            Assert.Equal(@"C:\Apps\Telegram.exe", reloaded.PerAppPaths[0]);
+            Assert.False(reloaded.PerAppRouteDns);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
 }

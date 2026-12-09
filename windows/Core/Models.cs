@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.7-beta";
-    public const int VersionCode = 34;
+    public const string VersionName = "0.9.8.8-beta";
+    public const int VersionCode = 35;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";
@@ -180,7 +180,11 @@ public sealed class AppSettings
     public int WindowHeight { get; set; } = 830;
     public int WindowX { get; set; } = -1;
     public int WindowY { get; set; } = -1;
-    public bool WrapGroupChips { get; set; } = true;
+    public bool WrapGroupChips { get; set; } = false;
+
+    public string PerAppMode { get; set; } = "off"; // "off", "include", "exclude"
+    public List<string> PerAppPaths { get; set; } = new();
+    public bool PerAppRouteDns { get; set; } = true;
 
     public List<string> BypassRoutes { get; set; } = new();
 

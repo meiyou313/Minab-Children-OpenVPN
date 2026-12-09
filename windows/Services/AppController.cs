@@ -27,6 +27,7 @@ public sealed class AppController : IDisposable
     public TestHistoryService History { get; }
     public RealTestService Tester { get; }
     public UpdateService Updater { get; }
+    public WinDivertSplitTunnelService SplitTunnel { get; }
 
     public List<VpnProfile> Profiles { get; }
     public CategoryState Categories { get; }
@@ -51,6 +52,7 @@ public sealed class AppController : IDisposable
         History = new TestHistoryService(Storage);
         Tester = new RealTestService(Storage, Vpn, History, Diag);
         Updater = new UpdateService();
+        SplitTunnel = new WinDivertSplitTunnelService(Diag);
 
         Profiles = Storage.LoadProfiles();
         Categories = Storage.LoadCategories();
@@ -133,6 +135,21 @@ public sealed class AppController : IDisposable
             _connectedAtTickMs = Environment.TickCount64;
             if (!Tester.IsRunning)
             {
+                if (Settings.PerAppMode is "include" or "exclude" && Settings.PerAppPaths.Count > 0)
+                {
+                    SplitTunnel.Start(
+                        Settings.PerAppMode,
+                        Settings.PerAppPaths,
+                        Settings.PerAppRouteDns,
+                        Vpn.AssignedTunnelIp,
+                        Vpn.ActiveOpenVpnPid,
+                        Vpn.ActiveRemoteHost);
+                }
+                else
+                {
+                    SplitTunnel.Stop();
+                }
+
                 _connectedPhysicalNetSig = CapturePhysicalNetworkSignature();
                 var active = FindProfile(Vpn.ActiveProfileUuid);
                 if (active != null)
@@ -143,14 +160,22 @@ public sealed class AppController : IDisposable
                 _ = RefreshPublicIpAsync();
                 _ = RefreshLivePingAsync();
             }
+            else
+            {
+                SplitTunnel.Stop();
+            }
         }
-        else if (Vpn.State == VpnConnectState.Disconnected)
+        else if (Vpn.State is VpnConnectState.Disconnecting or VpnConnectState.Disconnected)
         {
-            ConnectedLivePingMs = null;
-            _connectedAtTickMs = 0;
-            _connectedPhysicalNetSig = string.Empty;
-            if (!Tester.IsRunning)
-                _ = RefreshPublicIpAsync();
+            SplitTunnel.Stop();
+            if (Vpn.State == VpnConnectState.Disconnected)
+            {
+                ConnectedLivePingMs = null;
+                _connectedAtTickMs = 0;
+                _connectedPhysicalNetSig = string.Empty;
+                if (!Tester.IsRunning)
+                    _ = RefreshPublicIpAsync();
+            }
         }
 
         StateSnapshotChanged?.Invoke();
@@ -347,6 +372,9 @@ public sealed class AppController : IDisposable
         return ConnectedLivePingMs;
     }
 
+    public void NotifyConnectionChanged() =>
+        UiEvent?.Invoke("connectionChanged", GetConnectionDto());
+
     public object GetConnectionDto()
     {
         var active = FindProfile(Vpn.ActiveProfileUuid);
@@ -365,7 +393,14 @@ public sealed class AppController : IDisposable
             detail = string.IsNullOrEmpty(Vpn.StatusDetail) ? _lastConnectError : Vpn.StatusDetail,
             livePingMs = ConnectedLivePingMs,
             isAdmin = OpenVpnManager.IsAdministrator(),
-            ipInfo = CurrentIpInfo
+            ipInfo = CurrentIpInfo,
+            splitTunnel = new
+            {
+                active = SplitTunnel.IsActive,
+                mode = SplitTunnel.ActiveMode,
+                appCount = SplitTunnel.ActiveAppCount,
+                error = SplitTunnel.LastError
+            }
         };
     }
 
@@ -700,6 +735,7 @@ public sealed class AppController : IDisposable
             NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         }
         catch { }
+        SplitTunnel.Dispose();
         Vpn.Dispose();
     }
 }

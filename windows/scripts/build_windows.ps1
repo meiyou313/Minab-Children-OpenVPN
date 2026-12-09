@@ -16,9 +16,11 @@ python (Join-Path $scriptDir "sync_assets.py")
 if ($LASTEXITCODE -ne 0) { throw "sync_assets.py failed" }
 
 if (-not $SkipOpenVpnFetch) {
-    Write-Host "2/6 Ensuring bundled OpenVPN 2.6.23 + Wintun binaries..."
+    Write-Host "2/6 Ensuring bundled OpenVPN 2.6.23 + Wintun + WinDivert 2.2.2 binaries..."
     powershell -ExecutionPolicy Bypass -File (Join-Path $scriptDir "fetch_openvpn.ps1")
     if ($LASTEXITCODE -ne 0) { throw "fetch_openvpn.ps1 failed" }
+    powershell -ExecutionPolicy Bypass -File (Join-Path $scriptDir "fetch_windivert.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "fetch_windivert.ps1 failed" }
 }
 
 Write-Host "3/6 Running xUnit tests..."
@@ -31,19 +33,26 @@ New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
 dotnet publish (Join-Path $winRoot "MinabOpenVPN.csproj") -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:EnableSingleFileAnalyzer=false -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true -p:DebugType=none -p:DebugSymbols=false -o $pubDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
-Write-Host "5/6 Bundling OpenVPN engine & running WebView2 smoke test..."
+Write-Host "5/6 Bundling OpenVPN + WinDivert engines & running WebView2 smoke test..."
 $ovpnTarget = Join-Path $pubDir "openvpn"
 New-Item -ItemType Directory -Force -Path $ovpnTarget | Out-Null
 Copy-Item -Path (Join-Path $winRoot "openvpn-bin\*") -Destination $ovpnTarget -Force
+
+$wdSrc = Join-Path $winRoot "windivert-bin"
+if (Test-Path $wdSrc) {
+    $wdTarget = Join-Path $pubDir "windivert"
+    New-Item -ItemType Directory -Force -Path $wdTarget | Out-Null
+    Copy-Item -Path (Join-Path $wdSrc "*") -Destination $wdTarget -Force
+}
 
 @"
 Minab OpenVPN Windows Beta v$Version (x64)
 =============================================
 1. Double-click MinabOpenVPN.exe to run (no installer needed).
-2. Creating the Wintun VPN tunnel requires Administrator permission (UAC prompt on Connect/Real Test).
+2. Creating the Wintun VPN tunnel (and Per-App WinDivert split tunneling) requires Administrator permission (UAC prompt on Connect/Real Test).
 3. Your profiles, groups, and diagnostics stay stored locally in %AppData%\MinabOpenVPN
    (or next to MinabOpenVPN.exe inside .\data\ if you create an empty file named portable.txt).
-4. Bundled engine: OpenVPN 2.6.23 + Wintun 0.14.1 (OpenSSL 3.6.5).
+4. Bundled engines: OpenVPN 2.6.23 + Wintun 0.14.1 (OpenSSL 3.6.5) + WinDivert 2.2.2 (signed).
 "@ | Set-Content -Path (Join-Path $pubDir "README.txt") -Encoding UTF8
 
 $exePath = Join-Path $pubDir "MinabOpenVPN.exe"

@@ -37,6 +37,7 @@ windows/bin/
 windows/obj/
 windows/dist/
 windows/openvpn-bin/
+windows/windivert-bin/
 windows/MinabOpenVPN.Tests/bin/
 windows/MinabOpenVPN.Tests/obj/
 windows/WebUI/assets/flags/

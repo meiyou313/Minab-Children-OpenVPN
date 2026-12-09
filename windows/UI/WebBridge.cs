@@ -780,10 +780,57 @@ public sealed class WebBridge
 
             case "updateSettings":
             {
+                var prevMode = _app.Settings.PerAppMode;
+                var prevPaths = string.Join("|", _app.Settings.PerAppPaths);
+                var prevDns = _app.Settings.PerAppRouteDns;
                 ApplySettingsPatch(p);
                 _app.SaveAllProfilesAndMeta();
                 _syncTray();
-                return _app.Settings;
+
+                bool reconnectRequired = false;
+                if (_app.Vpn.State == VpnConnectState.Connected && !_app.Tester.IsRunning)
+                {
+                    bool modeChanged = !string.Equals(prevMode, _app.Settings.PerAppMode, StringComparison.OrdinalIgnoreCase);
+                    bool pathsChanged = !string.Equals(prevPaths, string.Join("|", _app.Settings.PerAppPaths), StringComparison.OrdinalIgnoreCase);
+                    bool dnsChanged = prevDns != _app.Settings.PerAppRouteDns;
+
+                    if (modeChanged || pathsChanged || dnsChanged)
+                    {
+                        bool involvedInclude = prevMode == "include" || _app.Settings.PerAppMode == "include";
+                        if (modeChanged && involvedInclude)
+                        {
+                            reconnectRequired = true;
+                        }
+                        else if (_app.Settings.PerAppMode is "include" or "exclude" && _app.Settings.PerAppPaths.Count > 0)
+                        {
+                            _app.SplitTunnel.Start(
+                                _app.Settings.PerAppMode,
+                                _app.Settings.PerAppPaths,
+                                _app.Settings.PerAppRouteDns,
+                                _app.Vpn.AssignedTunnelIp,
+                                _app.Vpn.ActiveOpenVpnPid,
+                                _app.Vpn.ActiveRemoteHost);
+                            _app.NotifyConnectionChanged();
+                        }
+                        else
+                        {
+                            _app.SplitTunnel.Stop();
+                            _app.NotifyConnectionChanged();
+                        }
+                    }
+                }
+                return new
+                {
+                    settings = _app.Settings,
+                    reconnectRequired,
+                    splitTunnel = new
+                    {
+                        active = _app.SplitTunnel.IsActive,
+                        mode = _app.SplitTunnel.ActiveMode,
+                        appCount = _app.SplitTunnel.ActiveAppCount,
+                        error = _app.SplitTunnel.LastError
+                    }
+                };
             }
 
             case "checkUpdates":
@@ -906,6 +953,76 @@ public sealed class WebBridge
                 return new { path = _app.Settings.CustomOpenVpnPath };
             }
 
+            case "pickExeFile":
+            {
+                var paths = await ShowDialogOnUiAsync(() =>
+                {
+                    using var ofd = new OpenFileDialog
+                    {
+                        CheckFileExists = true,
+                        Multiselect = true,
+                        RestoreDirectory = true,
+                        AutoUpgradeEnabled = true,
+                        Title = "Select application (.exe)",
+                        Filter = "Applications (*.exe)|*.exe"
+                    };
+                    return ofd.ShowDialog(_hostForm) == DialogResult.OK ? ofd.FileNames : Array.Empty<string>();
+                });
+                return new { cancelled = paths.Length == 0, paths };
+            }
+
+            case "listRunningApps":
+            {
+                var list = await Task.Run(() =>
+                {
+                    var map = new Dictionary<string, (string Name, string Title, string Path)>(StringComparer.OrdinalIgnoreCase);
+                    int selfPid = Environment.ProcessId;
+                    foreach (var proc in Process.GetProcesses())
+                    {
+                        try
+                        {
+                            if (proc.Id <= 4 || proc.Id == selfPid) continue;
+                            var pname = proc.ProcessName ?? "";
+                            if (pname.Equals("openvpn", StringComparison.OrdinalIgnoreCase) ||
+                                pname.Equals("svchost", StringComparison.OrdinalIgnoreCase) ||
+                                pname.Equals("conhost", StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            string? path = null;
+                            try { path = proc.MainModule?.FileName; } catch { }
+                            if (string.IsNullOrWhiteSpace(path)) continue;
+                            path = WinDivertSplitTunnelService.NormalizeExePath(path);
+
+                            string title = "";
+                            try { title = proc.MainWindowTitle?.Trim() ?? ""; } catch { }
+
+                            var fileName = Path.GetFileName(path);
+                            if (map.TryGetValue(path, out var existing))
+                            {
+                                if (string.IsNullOrEmpty(existing.Title) && !string.IsNullOrEmpty(title))
+                                    map[path] = (fileName, title, path);
+                            }
+                            else
+                            {
+                                map[path] = (fileName, title, path);
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { proc.Dispose(); } catch { }
+                        }
+                    }
+
+                    return map.Values
+                        .OrderByDescending(a => !string.IsNullOrEmpty(a.Title))
+                        .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                        .Select(a => new { name = a.Name, title = a.Title, path = a.Path })
+                        .ToList();
+                });
+                return new { apps = list };
+            }
+
             default:
                 throw new InvalidOperationException($"Unknown action: {action}");
         }
@@ -971,6 +1088,20 @@ public sealed class WebBridge
         if (p.TryGetProperty("customOpenVpnPath", out var cop)) s.CustomOpenVpnPath = cop.GetString() ?? "";
         if (p.TryGetProperty("minimizeToTray", out var mtt)) s.MinimizeToTray = mtt.GetBoolean();
         if (p.TryGetProperty("wrapGroupChips", out var wgc)) s.WrapGroupChips = wgc.GetBoolean();
+        if (p.TryGetProperty("perAppMode", out var pam))
+        {
+            var m = (pam.GetString() ?? "off").Trim().ToLowerInvariant();
+            s.PerAppMode = m is "include" or "exclude" ? m : "off";
+        }
+        if (p.TryGetProperty("perAppPaths", out var pap) && pap.ValueKind == JsonValueKind.Array)
+        {
+            s.PerAppPaths = pap.EnumerateArray()
+                .Select(x => WinDivertSplitTunnelService.NormalizeExePath(x.GetString()))
+                .Where(x => !string.IsNullOrEmpty(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        if (p.TryGetProperty("perAppRouteDns", out var prd)) s.PerAppRouteDns = prd.GetBoolean();
         if (p.TryGetProperty("startWithWindows", out var sww))
         {
             s.StartWithWindows = sww.GetBoolean();

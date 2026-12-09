@@ -23,6 +23,7 @@ public class TrafficHistory implements Parcelable {
 
     public static final long PERIODS_TO_KEEP = 5;
     public static final int TIME_PERIOD_MINUTE = 60 * 1000;
+    public static final int TIME_PERIOD_HOUR_SAMPLE = 5 * 60 * 1000;
     public static final int TIME_PERIOD_HOUR = 3600 * 1000;
     public static final int TIME_PERIOD_DAY = 24 * 3600 * 1000;
     private final LinkedList<TrafficDatapoint> trafficHistorySeconds = new LinkedList<>();
@@ -176,7 +177,7 @@ public class TrafficHistory implements Parcelable {
             removeExcessDataPoints(trafficHistoryMinutes, tdp, TIME_PERIOD_HOUR);
         }
 
-        if (trafficHistoryHours.isEmpty() || trafficHistoryHours.getLast().timestamp + TIME_PERIOD_HOUR < tdp.timestamp)
+        if (trafficHistoryHours.isEmpty() || trafficHistoryHours.getLast().timestamp + TIME_PERIOD_HOUR_SAMPLE < tdp.timestamp)
         {
             trafficHistoryHours.add(tdp);
             removeExcessDataPoints(trafficHistoryHours, tdp, TIME_PERIOD_DAY);

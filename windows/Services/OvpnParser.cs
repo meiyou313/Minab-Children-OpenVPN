@@ -253,7 +253,8 @@ public static partial class OvpnParser
         VpnProfile profile,
         int mgmtPort,
         string? authFilePath,
-        IReadOnlyList<string>? bypassRoutes = null)
+        IReadOnlyList<string>? bypassRoutes = null,
+        bool includeOnlySplitTunnel = false)
     {
         var sb = new StringBuilder();
         bool inBlock = false;
@@ -330,8 +331,16 @@ public static partial class OvpnParser
             sb.AppendLine("connect-retry 2 15");
         if (!hasHandWindow)
             sb.AppendLine(remoteCount > 1 ? "hand-window 15" : "hand-window 25");
-        if (!hasBlockOutsideDns && !hasRouteNoPull)
+        if (includeOnlySplitTunnel)
+        {
+            sb.AppendLine("pull-filter ignore \"redirect-gateway\"");
+            sb.AppendLine("pull-filter ignore \"route\"");
+            sb.AppendLine("route 0.0.0.0 0.0.0.0 vpn_gateway 9999");
+        }
+        else if (!hasBlockOutsideDns && !hasRouteNoPull)
+        {
             sb.AppendLine("block-outside-dns");
+        }
 
         if (!string.IsNullOrEmpty(authFilePath))
         {

@@ -1874,3 +1874,66 @@ html[data-theme="dark"] .faq-tag {
 .hidden {
   display: none !important;
 }
+
+.perapp-box {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--divider);
+  background: var(--surface-alt);
+}
+.perapp-app-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.perapp-app-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+}
+.perapp-app-meta {
+  min-width: 0;
+  flex: 1;
+}
+.perapp-app-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.perapp-app-path {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  direction: ltr;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.perapp-split-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--indigo-tint);
+  color: var(--indigo-dark);
+  border: 1px solid var(--indigo-light);
+}
+html[data-theme="dark"] .perapp-split-pill {
+  color: var(--indigo-light);
+}
+

@@ -560,8 +560,14 @@ public class GraphFragment extends Fragment implements VpnStatus.ByteCountListen
                 @Override
                 public String getFormattedValue(float value) {
                     switch (position) {
-                        case TIME_PERIOD_HOURS:
-                            return String.format(Locale.getDefault(), "%.0f\u2009h ago", (xAxis.getAxisMaximum() - value) / 10 / 3600);
+                        case TIME_PERIOD_HOURS: {
+                            float secsAgo = Math.max(0f, (xAxis.getAxisMaximum() - value) / 10f);
+                            if (secsAgo < 3600f)
+                                return String.format(Locale.getDefault(), "%.0f\u2009m ago", secsAgo / 60f);
+                            if (secsAgo < 7200f)
+                                return String.format(Locale.getDefault(), "%.1f\u2009h ago", secsAgo / 3600f);
+                            return String.format(Locale.getDefault(), "%.0f\u2009h ago", secsAgo / 3600f);
+                        }
                         case TIME_PERIOD_MINUTES:
                             return String.format(Locale.getDefault(), "%.0f\u2009m ago", (xAxis.getAxisMaximum() - value) / 10 / 60);
                         default:
@@ -644,7 +650,13 @@ public class GraphFragment extends Fragment implements VpnStatus.ByteCountListen
             switch (timeperiod) {
                 case TIME_PERIOD_HOURS:
                     list = VpnStatus.trafficHistory.getHours();
-                    interval = TrafficHistory.TIME_PERIOD_HOUR;
+                    if (list.size() < 3) {
+                        LinkedList<TrafficHistory.TrafficDatapoint> mins = VpnStatus.trafficHistory.getMinutes();
+                        if (mins.size() >= list.size()) {
+                            list = mins;
+                        }
+                    }
+                    interval = TrafficHistory.TIME_PERIOD_HOUR_SAMPLE;
                     totalInterval = 0;
                     break;
                 case TIME_PERIOD_MINUTES:
@@ -674,6 +686,7 @@ public class GraphFragment extends Fragment implements VpnStatus.ByteCountListen
 
 
             long firstTimestamp = 0;
+            long prevTs = 0;
             long lastBytecountOut = 0;
             long lastBytecountIn = 0;
 
@@ -682,22 +695,25 @@ public class GraphFragment extends Fragment implements VpnStatus.ByteCountListen
                     continue;
 
                 if (firstTimestamp == 0) {
-                    firstTimestamp = list.peek().timestamp;
-                    lastBytecountIn = list.peek().in;
-                    lastBytecountOut = list.peek().out;
+                    firstTimestamp = tdp.timestamp;
+                    prevTs = tdp.timestamp;
+                    lastBytecountIn = tdp.in;
+                    lastBytecountOut = tdp.out;
                 }
 
                 float t = (tdp.timestamp - firstTimestamp) / 100f;
+                float dtSec = Math.max(1f, (tdp.timestamp - prevTs) / 1000f);
 
-                float in = (tdp.in - lastBytecountIn) / (float) (interval / 1000);
-                float out = (tdp.out - lastBytecountOut) / (float) (interval / 1000);
+                float in = Math.max(0L, tdp.in - lastBytecountIn) / dtSec;
+                float out = Math.max(0L, tdp.out - lastBytecountOut) / dtSec;
 
+                prevTs = tdp.timestamp;
                 lastBytecountIn = tdp.in;
                 lastBytecountOut = tdp.out;
 
                 if (mLogScale) {
-                    in = max(2f, (float) Math.log10(in * 8));
-                    out = max(2f, (float) Math.log10(out * 8));
+                    in = max(2f, (float) Math.log10(Math.max(1f, in * 8)));
+                    out = max(2f, (float) Math.log10(Math.max(1f, out * 8)));
                 }
 
                 if (lastts > 0 && (tdp.timestamp - lastts > 2 * interval)) {
@@ -716,13 +732,13 @@ public class GraphFragment extends Fragment implements VpnStatus.ByteCountListen
             }
             if (lastts < now - interval) {
 
-                if (now - lastts > 2 * interval * 1000) {
-                    dataIn.add(new Entry((lastts - firstTimestamp + interval * 1000) / 100f, zeroValue));
-                    dataOut.add(new Entry((lastts - firstTimestamp + interval * 1000) / 100f, zeroValue));
+                if (now - lastts > 2 * interval) {
+                    dataIn.add(new Entry((lastts - firstTimestamp + interval) / 100f, zeroValue));
+                    dataOut.add(new Entry((lastts - firstTimestamp + interval) / 100f, zeroValue));
                 }
 
-                dataIn.add(new Entry((now - firstTimestamp) / 100, zeroValue));
-                dataOut.add(new Entry((now - firstTimestamp) / 100, zeroValue));
+                dataIn.add(new Entry((now - firstTimestamp) / 100f, zeroValue));
+                dataOut.add(new Entry((now - firstTimestamp) / 100f, zeroValue));
             }
 
             ArrayList<ILineDataSet> dataSets = new ArrayList<>();

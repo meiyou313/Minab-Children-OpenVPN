@@ -43,6 +43,11 @@ public sealed class OpenVpnManager : IDisposable
     public VpnConnectState State { get; private set; } = VpnConnectState.Disconnected;
     public string ActiveProfileUuid { get; private set; } = string.Empty;
     public string ActiveProfileName { get; private set; } = string.Empty;
+    public string ActiveRemoteHost { get; private set; } = string.Empty;
+    public int ActiveOpenVpnPid
+    {
+        get { lock (_stateLock) return _proc?.Id ?? 0; }
+    }
     public string AssignedTunnelIp => _assignedTunnelIp;
     public long ConnectedSinceMs => _connectedSinceMs;
     public long TotalDownBytes => _lastInBytes;
@@ -204,6 +209,7 @@ public sealed class OpenVpnManager : IDisposable
             _isRealTestSession = isRealTestSession;
             ActiveProfileUuid = profile.Uuid;
             ActiveProfileName = profile.Name;
+            ActiveRemoteHost = profile.PrimaryRemoteHost;
             _assignedTunnelIp = string.Empty;
             _statusDetail = "Starting OpenVPN...";
             _lastInBytes = 0;
@@ -220,7 +226,10 @@ public sealed class OpenVpnManager : IDisposable
         Directory.CreateDirectory(runtimeDir);
         var ovpnPath = Path.Combine(runtimeDir, $"minab_{mySeq}.ovpn");
         var settings = _storage.LoadSettings();
-        var runtimeConfig = OvpnParser.BuildRuntimeOvpn(profile, mgmtPort, null, settings.BypassRoutes);
+        bool includeOnlySplit = !isRealTestSession &&
+                                string.Equals(settings.PerAppMode, "include", StringComparison.OrdinalIgnoreCase) &&
+                                settings.PerAppPaths.Count > 0;
+        var runtimeConfig = OvpnParser.BuildRuntimeOvpn(profile, mgmtPort, null, settings.BypassRoutes, includeOnlySplit);
         await File.WriteAllTextAsync(ovpnPath, runtimeConfig, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         CancellationTokenSource cts;
@@ -667,6 +676,7 @@ public sealed class OpenVpnManager : IDisposable
             {
                 ActiveProfileUuid = string.Empty;
                 ActiveProfileName = string.Empty;
+                ActiveRemoteHost = string.Empty;
                 _assignedTunnelIp = string.Empty;
             }
             if (transitionDisconnected && State != VpnConnectState.Disconnected)

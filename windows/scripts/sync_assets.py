@@ -123,6 +123,31 @@ def sync_logo_and_icon() -> None:
     if not logo_src.exists():
         logo_src = MAIN_RES / "drawable-xxxhdpi" / "ic_logo_toolbar.png"
     png_bytes = logo_src.read_bytes()
+    try:
+        from PIL import Image
+        import io
+
+        im = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        alpha = im.getchannel("A")
+        mask = alpha.point(lambda a: 255 if a > 16 else 0)
+        bbox = mask.getbbox()
+        if bbox:
+            cropped = im.crop(bbox)
+            cw, ch = cropped.size
+            side = max(cw, ch)
+            canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+            canvas.paste(cropped, ((side - cw) // 2, (side - ch) // 2))
+            pad = max(4, int(round(256 * 0.03)))
+            inner = 256 - pad * 2
+            resampling = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
+            scaled = canvas.resize((inner, inner), resampling)
+            out_img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            out_img.paste(scaled, (pad, pad))
+            buf = io.BytesIO()
+            out_img.save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+    except Exception:
+        pass
     (ASSETS_OUT / "logo.png").write_bytes(png_bytes)
     (WIN_ASSETS / "minab.ico").write_bytes(build_ico_from_png(png_bytes))
 

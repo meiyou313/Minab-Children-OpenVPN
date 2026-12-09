@@ -229,7 +229,7 @@
       ...cats.map((c) => ({ key: c.name, label: `${c.name} (${c.count})`, flag: c.flag })),
     ];
 
-    const wrap = appState?.settings?.wrapGroupChips !== false;
+    const wrap = appState?.settings?.wrapGroupChips === true;
     return `
       <div class="chips-row-outer">
         <button type="button" class="chips-wrap-btn ${wrap ? "active" : ""}" id="${targetPrefix}-wrap-btn" title="${E(T("minab_wrap_groups_hint", "Show groups in multiple rows"))}">${I.grid(13)}</button>
@@ -430,11 +430,23 @@
     }).join("") + `</div>`;
   }
 
+  async function saveSettingsPatch(patch) {
+    const res = await B.call("updateSettings", patch);
+    appState.settings = res.settings || res;
+    if (res.splitTunnel && appState.connection) {
+      appState.connection.splitTunnel = res.splitTunnel;
+    }
+    if (res.reconnectRequired) {
+      MinabToast(T("win_perapp_reconnect_hint", "Reconnect VPN for the route mode change to take effect"));
+    }
+    return res;
+  }
+
   function bindTuneHandlers(prefix) {
     if (!document.getElementById(`${prefix}-tune-reset`)) return;
     const s = appState.settings;
     const savePatch = async (patch) => {
-      appState.settings = await B.call("updateSettings", patch);
+      await saveSettingsPatch(patch);
       renderActiveTab();
     };
     document.getElementById(`${prefix}-tune-reset`).onclick = () =>
@@ -556,6 +568,7 @@
                     <span class="conn-k">${E(T("minab_conn_status", "Status"))}</span>
                     <span class="conn-status-dot ${E(appState.testRunning ? "connecting" : (conn.state || ""))}"></span>
                     <span class="conn-v" style="font-weight:700;color:${appState.testRunning ? "var(--indigo)" : conn.state === "connected" ? "var(--connected)" : conn.state === "connecting" ? "var(--busy)" : conn.state === "disconnecting" ? "var(--disconnecting)" : "var(--text-secondary)"};">${E(statusText)}</span>
+                    ${conn.state === "connected" && conn.splitTunnel?.active ? `<span class="perapp-split-pill">${E(conn.splitTunnel.mode === "include" ? `Only ${conn.splitTunnel.appCount} app(s)` : `Bypass ${conn.splitTunnel.appCount} app(s)`)}</span>` : ""}
                   </div>
                   <div class="conn-kv"><span class="conn-k">${E(T("minab_conn_name", "Server"))}</span><span class="conn-v">${E(activeName)}</span></div>
                   <div class="conn-kv">
@@ -639,8 +652,8 @@
     const homeWrapBtn = document.getElementById("home-wrap-btn");
     if (homeWrapBtn) {
       homeWrapBtn.onclick = async () => {
-        const next = !(appState?.settings?.wrapGroupChips !== false);
-        appState.settings = await B.call("updateSettings", { wrapGroupChips: next });
+        const next = !(appState?.settings?.wrapGroupChips === true);
+        await saveSettingsPatch({ wrapGroupChips: next });
         renderActiveTab();
       };
     }
@@ -736,8 +749,8 @@
     const cfgWrapBtn = document.getElementById("cfg-wrap-btn");
     if (cfgWrapBtn) {
       cfgWrapBtn.onclick = async () => {
-        const next = !(appState?.settings?.wrapGroupChips !== false);
-        appState.settings = await B.call("updateSettings", { wrapGroupChips: next });
+        const next = !(appState?.settings?.wrapGroupChips === true);
+        await saveSettingsPatch({ wrapGroupChips: next });
         renderActiveTab();
       };
     }
@@ -1178,7 +1191,7 @@
               <div class="setting-title">${E(T("minab_wrap_groups_title", "Multi-row group chips"))}</div>
               <div class="setting-sub">${E(T("minab_wrap_groups_hint", "Wrap server groups across multiple rows instead of scrolling"))}</div>
             </div>
-            ${sw(s.wrapGroupChips !== false)}
+            ${sw(s.wrapGroupChips === true)}
           </div>
         </div>
 
@@ -1191,6 +1204,47 @@
 
         <div class="card">
           <div class="settings-card-title">${E(T("minab_settings_cat_connection", "Connection & Smart VPN"))}</div>
+          <div class="perapp-box">
+            <div class="setting-title" style="margin-bottom:4px;">${E(T("win_perapp_title", "Per-App VPN (Select .exe apps)"))}</div>
+            <div class="setting-sub" style="margin-bottom:8px;">${E(T("win_perapp_sub", "Route only selected apps through VPN, or exclude specific apps (WinDivert driver)"))}</div>
+            <div class="seg-group" id="perapp-mode-seg" style="margin-bottom:8px;">
+              ${[
+                ["off", T("minab_disabled", "Off (All apps)")],
+                ["include", T("win_perapp_include", "Only selected")],
+                ["exclude", T("win_perapp_exclude", "Bypass selected")],
+              ].map(([m, lbl]) => `<button class="seg-btn ${(s.perAppMode || "off") === m ? "active" : ""}" data-perapp-mode="${m}">${E(lbl)}</button>`).join("")}
+            </div>
+            ${(s.perAppMode || "off") !== "off" ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-outline" id="perapp-add-exe" style="flex:1;min-width:120px;font-size:12px;">+ ${E(T("win_perapp_browse", "Browse .exe"))}</button>
+                <button class="btn btn-outline" id="perapp-pick-running" style="flex:1;min-width:130px;font-size:12px;">${E(T("win_perapp_running", "Running apps"))}</button>
+              </div>
+              <div class="perapp-app-list">
+                ${(s.perAppPaths || []).length === 0
+                  ? `<div class="setting-sub" style="padding:6px 2px;">${E(T("win_perapp_empty", "No .exe apps added yet."))}</div>`
+                  : (s.perAppPaths || []).map((p, i) => {
+                      const base = p.split(/[\\/]/).pop() || p;
+                      return `
+                        <div class="perapp-app-row">
+                          <div class="perapp-app-meta">
+                            <div class="perapp-app-name">${E(base)}</div>
+                            <div class="perapp-app-path">${E(p)}</div>
+                          </div>
+                          <button class="chip-btn" data-perapp-rm="${i}" title="Remove">×</button>
+                        </div>`;
+                    }).join("")}
+              </div>
+              ${(s.perAppMode || "off") === "include" ? `
+                <div class="setting-row" data-bool="perAppRouteDns" style="border-bottom:none;padding:8px 0 2px;margin-top:4px;">
+                  <div class="setting-info">
+                    <div class="setting-title" style="font-size:12px;">${E(T("win_perapp_route_dns", "Route app DNS through VPN"))}</div>
+                    <div class="setting-sub">${E(T("win_perapp_route_dns_sub", "Sends selected apps' direct UDP DNS queries via tunnel DNS"))}</div>
+                  </div>
+                  ${sw(s.perAppRouteDns !== false)}
+                </div>` : ""}
+              ${appState.connection?.splitTunnel?.error ? `<div class="banner banner-admin" style="margin-top:6px;margin-bottom:0;font-size:11.5px;">${E(appState.connection.splitTunnel.error)}</div>` : ""}
+            ` : ""}
+          </div>
           <div class="setting-row" id="set-bypass-row">
             <div class="setting-info"><div class="setting-title">${E(T("win_route_bypass_title", "Route Bypass (Split Tunneling)"))}</div><div class="setting-sub">${(s.bypassRoutes || []).length} rule(s)</div></div>
             <span>›</span>
@@ -1234,15 +1288,87 @@
     el.querySelectorAll("[data-th]").forEach((b) => {
       b.onclick = async () => {
         const m = Number(b.getAttribute("data-th"));
-        appState.settings = await B.call("updateSettings", { themeMode: m });
+        await saveSettingsPatch({ themeMode: m });
         applyTheme(m, true);
+        renderSettings();
+      };
+    });
+    el.querySelectorAll("[data-perapp-mode]").forEach((b) => {
+      b.onclick = async () => {
+        const nextMode = b.getAttribute("data-perapp-mode") || "off";
+        await saveSettingsPatch({ perAppMode: nextMode });
+        renderSettings();
+      };
+    });
+    const addExeBtn = document.getElementById("perapp-add-exe");
+    if (addExeBtn) {
+      addExeBtn.onclick = async () => {
+        const picked = await B.call("pickExeFile");
+        if (picked?.cancelled || !Array.isArray(picked?.paths) || picked.paths.length === 0) return;
+        const merged = Array.from(new Set([...(appState.settings.perAppPaths || []), ...picked.paths]));
+        await saveSettingsPatch({ perAppPaths: merged });
+        renderSettings();
+      };
+    }
+    const pickRunBtn = document.getElementById("perapp-pick-running");
+    if (pickRunBtn) {
+      pickRunBtn.onclick = async () => {
+        const data = await B.call("listRunningApps");
+        const apps = data?.apps || [];
+        let q = "";
+        D.openModal({
+          title: T("win_perapp_running", "Running apps"),
+          bodyHtml: `
+            <input class="input" id="runapp-search" placeholder="${E(T("minab_search_hint", "Search…"))}" style="margin-bottom:8px;" />
+            <div class="perapp-app-list" id="runapp-list" style="max-height:300px;"></div>
+          `,
+          buttonsHtml: `<button class="btn btn-outline" id="dlg-c">${E(T("close", "Close"))}</button>`,
+          onBind: () => {
+            document.getElementById("dlg-c").onclick = D.closeModal;
+            const curSet = new Set((appState.settings.perAppPaths || []).map((x) => x.toLowerCase()));
+            const renderList = () => {
+              const box = document.getElementById("runapp-list");
+              const ql = q.toLowerCase();
+              const filtered = apps.filter((a) => !ql || a.name.toLowerCase().includes(ql) || (a.title || "").toLowerCase().includes(ql) || a.path.toLowerCase().includes(ql));
+              box.innerHTML = filtered.length === 0
+                ? `<div class="setting-sub">${E(T("minab_no_matches_in_category", "No matching apps"))}</div>`
+                : filtered.map((a, idx) => `
+                  <button class="perapp-app-row" data-runapp-idx="${idx}" style="text-align:start;cursor:pointer;">
+                    <div class="perapp-app-meta">
+                      <div class="perapp-app-name">${E(a.title ? `${a.name} — ${a.title}` : a.name)}</div>
+                      <div class="perapp-app-path">${E(a.path)}</div>
+                    </div>
+                    <span class="chip-btn" style="color:var(--connected);">${curSet.has(a.path.toLowerCase()) ? "✓" : "+"}</span>
+                  </button>`).join("");
+              box.querySelectorAll("[data-runapp-idx]").forEach((rowBtn) => {
+                rowBtn.onclick = async () => {
+                  const chosen = filtered[parseInt(rowBtn.getAttribute("data-runapp-idx"), 10)];
+                  if (!chosen) return;
+                  const merged = Array.from(new Set([...(appState.settings.perAppPaths || []), chosen.path]));
+                  await saveSettingsPatch({ perAppPaths: merged });
+                  D.closeModal();
+                  renderSettings();
+                };
+              });
+            };
+            renderList();
+            document.getElementById("runapp-search").oninput = (ev) => { q = ev.target.value; renderList(); };
+          },
+        });
+      };
+    }
+    el.querySelectorAll("[data-perapp-rm]").forEach((rmBtn) => {
+      rmBtn.onclick = async () => {
+        const idx = parseInt(rmBtn.getAttribute("data-perapp-rm"), 10);
+        const next = (appState.settings.perAppPaths || []).filter((_, i) => i !== idx);
+        await saveSettingsPatch({ perAppPaths: next });
         renderSettings();
       };
     });
     el.querySelectorAll("[data-bool]").forEach((row) => {
       row.onclick = async () => {
         const k = row.getAttribute("data-bool");
-        appState.settings = await B.call("updateSettings", { [k]: !s[k] });
+        await saveSettingsPatch({ [k]: !s[k] });
         renderSettings();
       };
     });
@@ -1252,7 +1378,7 @@
         options: LANG_OPTIONS,
         selectedValue: s.language,
         onSelect: async (o) => {
-          appState.settings = await B.call("updateSettings", { language: o.value });
+          await saveSettingsPatch({ language: o.value });
           await window.MinabI18n.setLanguage(o.value);
           renderActiveTab();
         },
@@ -1270,7 +1396,7 @@
           document.getElementById("dlg-c").onclick = D.closeModal;
           document.getElementById("dlg-s").onclick = async () => {
             const lines = document.getElementById("bypass-ta").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-            appState.settings = await B.call("updateSettings", { bypassRoutes: lines });
+            await saveSettingsPatch({ bypassRoutes: lines });
             D.closeModal();
             renderSettings();
           };
@@ -1286,7 +1412,7 @@
         title: T("defaultvpn", "Default VPN"),
         options: opts,
         selectedValue: s.defaultVpnUuid,
-        onSelect: async (o) => { appState.settings = await B.call("updateSettings", { defaultVpnUuid: o.value }); renderSettings(); },
+        onSelect: async (o) => { await saveSettingsPatch({ defaultVpnUuid: o.value }); renderSettings(); },
       });
     };
     document.getElementById("set-shortcut-row").onclick = async () => {

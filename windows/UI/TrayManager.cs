@@ -19,7 +19,7 @@ public sealed class TrayManager : IDisposable
     private readonly Action _exitApp;
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _widgetItem;
-    private readonly ToolStripMenuItem _connectBestItem;
+    private readonly ToolStripMenuItem _connectMenu;
     private readonly ToolStripMenuItem _disconnectItem;
 
     private VpnConnectState _lastIconState = (VpnConnectState)(-1);
@@ -38,7 +38,9 @@ public sealed class TrayManager : IDisposable
         _exitApp = exitApp;
 
         var menu = new ContextMenuStrip();
-        _connectBestItem = new ToolStripMenuItem("Connect to best server", null, (_, _) => _ = _app.ConnectBestAsync());
+        _connectMenu = new ToolStripMenuItem("Connect");
+        _connectMenu.DropDownOpening += (_, _) => PopulateConnectSubmenu();
+        menu.Opening += (_, _) => PopulateConnectSubmenu();
         _disconnectItem = new ToolStripMenuItem("Disconnect", null, (_, _) => _ = _app.Vpn.DisconnectAsync(true));
         _widgetItem = new ToolStripMenuItem("Floating Desktop Widget", null, (_, _) =>
         {
@@ -53,7 +55,7 @@ public sealed class TrayManager : IDisposable
 
         menu.Items.Add(openItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_connectBestItem);
+        menu.Items.Add(_connectMenu);
         menu.Items.Add(_disconnectItem);
         menu.Items.Add(_widgetItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -85,7 +87,7 @@ public sealed class TrayManager : IDisposable
 
         _widgetItem.Checked = _app.Settings.FloatingWidgetEnabled;
         _disconnectItem.Enabled = state != VpnConnectState.Disconnected;
-        _connectBestItem.Enabled = !_app.Tester.IsRunning && _app.Profiles.Count > 0;
+        _connectMenu.Enabled = !_app.Tester.IsRunning && _app.Profiles.Count > 0;
 
         var tip = state switch
         {
@@ -109,19 +111,160 @@ public sealed class TrayManager : IDisposable
             if (File.Exists(png))
             {
                 using var fs = File.OpenRead(png);
-                _logoBitmap = new Bitmap(fs);
+                using var raw = new Bitmap(fs);
+                _logoBitmap = CropTransparentPadding(raw);
                 return _logoBitmap;
             }
             var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "minab.ico");
             if (File.Exists(ico))
             {
-                using var icon = new Icon(ico, 32, 32);
-                _logoBitmap = icon.ToBitmap();
+                using var icon = new Icon(ico, 48, 48);
+                using var raw = icon.ToBitmap();
+                _logoBitmap = CropTransparentPadding(raw);
                 return _logoBitmap;
             }
         }
         catch { }
         return null;
+    }
+
+    private static Bitmap CropTransparentPadding(Bitmap src)
+    {
+        int w = src.Width, h = src.Height;
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                if (src.GetPixel(x, y).A > 16)
+                {
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY)
+            return new Bitmap(src);
+
+        int cw = maxX - minX + 1;
+        int ch = maxY - minY + 1;
+        int side = Math.Max(cw, ch);
+        var squared = new Bitmap(side, side);
+        using (var g = Graphics.FromImage(squared))
+        {
+            g.Clear(Color.Transparent);
+            g.DrawImage(src, new Rectangle((side - cw) / 2, (side - ch) / 2, cw, ch), new Rectangle(minX, minY, cw, ch), GraphicsUnit.Pixel);
+        }
+        return squared;
+    }
+
+    private void PopulateConnectSubmenu()
+    {
+        _connectMenu.DropDownItems.Clear();
+        var profiles = _app.GetProfilesCopy();
+        if (profiles.Count == 0 || _app.Tester.IsRunning)
+        {
+            _connectMenu.DropDownItems.Add(new ToolStripMenuItem("No servers available") { Enabled = false });
+            return;
+        }
+
+        var bestItem = new ToolStripMenuItem("Connect to best server", null, (_, _) =>
+        {
+            _ = _app.ConnectBestAsync();
+            if (!OpenVpnManager.IsAdministrator()) _showMain();
+        });
+        bestItem.Font = new Font(bestItem.Font, FontStyle.Bold);
+        _connectMenu.DropDownItems.Add(bestItem);
+
+        var lastUsed = profiles.Where(p => p.LastUsed > 0).OrderByDescending(p => p.LastUsed).FirstOrDefault();
+        if (lastUsed != null)
+        {
+            var label = lastUsed.Name.Length > 34 ? lastUsed.Name[..34] + "..." : lastUsed.Name;
+            var recentItem = new ToolStripMenuItem($"Last: {label}", null, (_, _) => ConnectFromTray(lastUsed.Uuid))
+            {
+                Checked = string.Equals(lastUsed.Uuid, _app.Vpn.ActiveProfileUuid, StringComparison.OrdinalIgnoreCase) &&
+                          _app.Vpn.State != VpnConnectState.Disconnected
+            };
+            _connectMenu.DropDownItems.Add(recentItem);
+        }
+
+        _connectMenu.DropDownItems.Add(new ToolStripSeparator());
+
+        // Favorites submenu
+        var favMenu = new ToolStripMenuItem("Favorites");
+        var favSet = new HashSet<string>(_app.Favorites, StringComparer.OrdinalIgnoreCase);
+        var favProfiles = ProfileLogicService.BestServers(
+            profiles.Where(p => favSet.Contains(p.Uuid)),
+            _app.Stale);
+        if (favProfiles.Count == 0)
+        {
+            favMenu.DropDownItems.Add(new ToolStripMenuItem("(No favorites yet)") { Enabled = false });
+        }
+        else
+        {
+            foreach (var p in favProfiles.Take(15))
+                favMenu.DropDownItems.Add(BuildServerMenuItem(p));
+        }
+        _connectMenu.DropDownItems.Add(favMenu);
+
+        // Fastest working submenu
+        var fastMenu = new ToolStripMenuItem("Fastest working");
+        var fastest = ProfileLogicService.BestServers(profiles, _app.Stale, healthyOnly: true).Take(8).ToList();
+        if (fastest.Count == 0)
+        {
+            fastMenu.DropDownItems.Add(new ToolStripMenuItem("(Run Ping or Real Test)") { Enabled = false });
+        }
+        else
+        {
+            foreach (var p in fastest)
+                fastMenu.DropDownItems.Add(BuildServerMenuItem(p));
+        }
+        _connectMenu.DropDownItems.Add(fastMenu);
+
+        // By group submenu
+        var groupsMenu = new ToolStripMenuItem("By group");
+        var orderedGroups = ProfileLogicService.GetAllCategories(_app.Categories, profiles);
+        int groupAdded = 0;
+        foreach (var gName in orderedGroups)
+        {
+            var members = ProfileLogicService.BestServers(
+                profiles.Where(p => p.Groups.Any(g => string.Equals(g, gName, StringComparison.OrdinalIgnoreCase))),
+                _app.Stale);
+            if (members.Count == 0) continue;
+            groupAdded++;
+            var sub = new ToolStripMenuItem($"{gName} ({members.Count})");
+            foreach (var p in members.Take(12))
+                sub.DropDownItems.Add(BuildServerMenuItem(p));
+            groupsMenu.DropDownItems.Add(sub);
+            if (groupAdded >= 16) break;
+        }
+        if (groupAdded == 0)
+        {
+            groupsMenu.DropDownItems.Add(new ToolStripMenuItem("(No groups)") { Enabled = false });
+        }
+        _connectMenu.DropDownItems.Add(groupsMenu);
+    }
+
+    private ToolStripMenuItem BuildServerMenuItem(VpnProfile p)
+    {
+        var score = p.LastRealMs > 0
+            ? $" · Real {p.LastRealMs} ms"
+            : (p.LastPingMs > 0 ? $" · {p.LastPingMs} ms" : "");
+        var name = p.Name.Length > 32 ? p.Name[..32] + "..." : p.Name;
+        var item = new ToolStripMenuItem($"{name}{score}", null, (_, _) => ConnectFromTray(p.Uuid))
+        {
+            Checked = string.Equals(p.Uuid, _app.Vpn.ActiveProfileUuid, StringComparison.OrdinalIgnoreCase) &&
+                      _app.Vpn.State != VpnConnectState.Disconnected
+        };
+        return item;
+    }
+
+    private void ConnectFromTray(string uuid)
+    {
+        _ = _app.ConnectOrToggleAsync(uuid);
+        if (!OpenVpnManager.IsAdministrator()) _showMain();
     }
 
     private void UpdateIcon(VpnConnectState state)

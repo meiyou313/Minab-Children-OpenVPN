@@ -1,5 +1,12 @@
 # Minab Changelog
 
+## v0.9.8.8
+- Added Per-App VPN split tunneling on Windows (include or bypass selected .exe apps)
+- Upgraded Windows System Tray Connect menu with hover submenus for Best, Last, Favorites, Fastest, and Groups
+- Fixed oversized transparent border so Windows tray, taskbar, header, and EXE icons display full-size
+- Set single-row group chips as default on Android and Windows
+- Fixed Android Average per hour speed chart sampling and rate calculation
+
 ## v0.9.8.7
 - Fixed high RAM and CPU usage during Real Test on Windows
 - Clean single-file Windows portable folder and real Minab system tray icon
