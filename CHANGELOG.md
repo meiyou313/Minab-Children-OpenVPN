@@ -1,5 +1,14 @@
 # Minab Changelog
 
+## v0.9.9.0
+- Fixed Android home-screen widgets and Windows floating desktop widget staying out of sync with live VPN state
+- Added connection/disconnection pop-up alerts (on for Windows, optional for Android) and optional gentle connect/disconnect chimes
+- Added left and right scroll arrows to the Windows server group strip
+- Fixed the Android group delete confirmation dialog so all action buttons fit cleanly inside the card
+- Added a Delete button inside the Windows server edit screen
+- Distinguished up-to-date vs available-update styling in About/Update checks and hid the Download button when already up to date
+- Routed external `.ovpn` and `.zip` file opens and Windows drag-and-drop through Bulk Import with staged group and login selection
+
 ## v0.9.8.9
 - Fixed Windows titlebar and taskbar icon, and modernized the System Tray menu for Light and Dark themes
 - Added window-wide drag-and-drop and direct `.ovpn` file opening on Windows, and routed file-manager/messenger `.ovpn` opens to Minab's importer with credentials support on Android

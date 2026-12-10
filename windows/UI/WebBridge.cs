@@ -1125,6 +1125,14 @@ public sealed class WebBridge
         if (p.TryGetProperty("autoFailover", out var af)) s.AutoFailover = af.GetBoolean();
         if (p.TryGetProperty("netChangeReconnect", out var nc)) s.NetChangeReconnect = nc.GetBoolean();
         if (p.TryGetProperty("showSpeedNotification", out var ss)) s.ShowSpeedNotification = ss.GetBoolean();
+        if (p.TryGetProperty("showConnectionPopup", out var scp)) s.ShowConnectionPopup = scp.GetBoolean();
+        if (p.TryGetProperty("playConnectionSound", out var pcs))
+        {
+            bool nextSound = pcs.GetBoolean();
+            bool turnedOn = !s.PlayConnectionSound && nextSound;
+            s.PlayConnectionSound = nextSound;
+            if (turnedOn) ConnectionSoundPlayer.Play(true);
+        }
         if (p.TryGetProperty("defaultVpnUuid", out var dv)) s.DefaultVpnUuid = dv.GetString() ?? "";
         if (p.TryGetProperty("keepVpnConnected", out var kv)) s.KeepVpnConnected = kv.GetBoolean();
         if (p.TryGetProperty("encryptProfiles", out var ep)) s.EncryptProfiles = ep.GetBoolean();

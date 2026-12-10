@@ -627,6 +627,19 @@ class ConfigConverter : BaseActivity(), FileSelectCallback, View.OnClickListener
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null &&
+            (intent?.action == Intent.ACTION_VIEW || intent?.action == IMPORT_PROFILE) &&
+            intent?.data != null
+        ) {
+            val forward = Intent(this, BulkImportActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = intent.data
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(forward)
+            finish()
+            return
+        }
         val v  = layoutInflater.inflate(R.layout.config_converter, null)
         setUpEdgeEdgeInsetsListener(v, R.id.root_layout_config_converter)
         setContentView(v)

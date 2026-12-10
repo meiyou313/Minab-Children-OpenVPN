@@ -661,4 +661,27 @@ public sealed class UnitTests
         Assert.True(res.Cancelled);
         Assert.False(res.Failed);
     }
+
+    [Fact]
+    public void AppSettings_ConnectionAlertDefaults_PopupOnSoundOff()
+    {
+        var s = new AppSettings();
+        Assert.True(s.ShowConnectionPopup);
+        Assert.False(s.PlayConnectionSound);
+    }
+
+    [Fact]
+    public void ConnectionSoundPlayer_BuildsValidDistinctPcmWavChimes()
+    {
+        var connectWav = ConnectionSoundPlayer.BuildChimeWav(true);
+        var disconnectWav = ConnectionSoundPlayer.BuildChimeWav(false);
+
+        Assert.True(connectWav.Length > 44 + 10000);
+        Assert.True(disconnectWav.Length > 44 + 10000);
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(connectWav, 0, 4));
+        Assert.Equal("WAVE", Encoding.ASCII.GetString(connectWav, 8, 4));
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(disconnectWav, 0, 4));
+        Assert.Equal("WAVE", Encoding.ASCII.GetString(disconnectWav, 8, 4));
+        Assert.False(connectWav.SequenceEqual(disconnectWav));
+    }
 }

@@ -1124,5 +1124,17 @@
     <string name="minab_history_copy_working">Copy working servers</string>
     <string name="minab_history_share_working">Share working (.zip)</string>
     <string name="minab_history_add_group_working">Add working to group</string>
+    <string name="minab_conn_popup_title">Connection pop-up alert</string>
+    <string name="minab_conn_popup_summary">Show a brief pop-up alert when VPN connects or disconnects</string>
+    <string name="minab_conn_sound_title">Connection sound chime</string>
+    <string name="minab_conn_sound_summary">Play a short gentle chime when VPN connects or disconnects</string>
+    <string name="minab_conn_alert_connected">VPN Connected</string>
+    <string name="minab_conn_alert_disconnected">VPN Disconnected</string>
+    <string name="minab_conn_alert_channel_name">Connection pop-up alerts</string>
+    <string name="minab_whats_new_installed">What\'s new in your version</string>
+    <string name="minab_staged_import_title">Ready to import (%1$d)</string>
+    <string name="minab_staged_import_hint">Choose a group or enter username &amp; password below, then tap Import.</string>
+    <string name="minab_staged_import_btn">Import (%1$d)</string>
+    <string name="minab_staged_clear_btn">Clear</string>
 
 </resources>

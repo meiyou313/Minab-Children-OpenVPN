@@ -63,6 +63,7 @@
   let lastRenderedTestRunning = false;
   let pendingTestingRaf = false;
   let updateModalRefresh = null;
+  const chipsScrollPos = { home: 0, cfg: 0 };
 
   function syncLogStreamState(nextTab) {
     activeDiagOverlayTab = nextTab;
@@ -230,11 +231,22 @@
     ];
 
     const wrap = appState?.settings?.wrapGroupChips === true;
+    const isRtl = document.documentElement.dir === "rtl";
+    const prevIcon = isRtl ? I.chevRight(13) : I.chevLeft(13);
+    const nextIcon = isRtl ? I.chevLeft(13) : I.chevRight(13);
+    const prevTitle = isRtl
+      ? T("win_chips_scroll_right", "Scroll groups right")
+      : T("win_chips_scroll_left", "Scroll groups left");
+    const nextTitle = isRtl
+      ? T("win_chips_scroll_left", "Scroll groups left")
+      : T("win_chips_scroll_right", "Scroll groups right");
+
     return `
       <div class="chips-row-outer">
         <button type="button" class="chips-wrap-btn ${wrap ? "active" : ""}" id="${targetPrefix}-wrap-btn" title="${E(T("minab_wrap_groups_hint", "Show groups in multiple rows"))}">${I.grid(13)}</button>
-        <div class="chips-scroll-wrap ${wrap ? "" : "fade-end"}">
-          <div class="chips-scroll ${wrap ? "wrapped" : ""}">
+        ${wrap ? "" : `<button type="button" class="chips-arrow-btn hidden" id="${targetPrefix}-chips-prev" title="${E(prevTitle)}" aria-label="${E(prevTitle)}">${prevIcon}</button>`}
+        <div class="chips-scroll-wrap" id="${targetPrefix}-chips-wrap">
+          <div class="chips-scroll ${wrap ? "wrapped" : ""}" id="${targetPrefix}-chips-scroll">
             ${chips
               .map(
                 (c) => `
@@ -250,8 +262,67 @@
             <button class="chip" id="${targetPrefix}-manage-cats">${E(T("minab_manage_categories", "Manage categories"))}</button>
           </div>
         </div>
+        ${wrap ? "" : `<button type="button" class="chips-arrow-btn hidden" id="${targetPrefix}-chips-next" title="${E(nextTitle)}" aria-label="${E(nextTitle)}">${nextIcon}</button>`}
       </div>
     `;
+  }
+
+  function bindScopeChipArrows(targetPrefix) {
+    const scroller = document.getElementById(`${targetPrefix}-chips-scroll`);
+    const wrapEl = document.getElementById(`${targetPrefix}-chips-wrap`);
+    const prevBtn = document.getElementById(`${targetPrefix}-chips-prev`);
+    const nextBtn = document.getElementById(`${targetPrefix}-chips-next`);
+    if (!scroller || !wrapEl || !prevBtn || !nextBtn) return;
+
+    const saved = chipsScrollPos[targetPrefix] || 0;
+    if (saved !== 0) scroller.scrollLeft = saved;
+
+    const syncState = () => {
+      const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      const overflow = maxScroll > 2;
+      prevBtn.classList.toggle("hidden", !overflow);
+      nextBtn.classList.toggle("hidden", !overflow);
+      if (!overflow) {
+        wrapEl.classList.remove("fade-start", "fade-end");
+        return;
+      }
+      const distStart = Math.abs(scroller.scrollLeft);
+      const distEnd = Math.max(0, maxScroll - distStart);
+      prevBtn.disabled = distStart <= 2;
+      nextBtn.disabled = distEnd <= 2;
+      wrapEl.classList.toggle("fade-start", distStart > 4);
+      wrapEl.classList.toggle("fade-end", distEnd > 4);
+    };
+
+    const scrollByStep = (dir) => {
+      const isRtl = document.documentElement.dir === "rtl";
+      const step = Math.max(160, Math.min(320, Math.round(scroller.clientWidth * 0.65)));
+      const delta = (dir === "prev" ? -1 : 1) * (isRtl ? -step : step);
+      scroller.scrollBy({ left: delta, behavior: "smooth" });
+    };
+
+    prevBtn.onclick = () => scrollByStep("prev");
+    nextBtn.onclick = () => scrollByStep("next");
+
+    scroller.addEventListener("scroll", () => {
+      chipsScrollPos[targetPrefix] = scroller.scrollLeft;
+      syncState();
+    }, { passive: true });
+
+    scroller.addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+        if (scroller.scrollWidth > scroller.clientWidth + 2) {
+          e.preventDefault();
+          scroller.scrollLeft += e.deltaY;
+        }
+      }
+    }, { passive: false });
+
+    requestAnimationFrame(syncState);
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => syncState());
+      ro.observe(scroller);
+    }
   }
 
   function buildTunePanelHtml(prefix) {
@@ -662,6 +733,7 @@
         renderActiveTab();
       };
     }
+    bindScopeChipArrows("home");
 
     const sInp = document.getElementById("home-search");
     sInp.oninput = (e) => { homeSearch = e.target.value; renderHomePreserveSearchFocus("home-search", sInp.selectionStart); };
@@ -769,6 +841,7 @@
         renderActiveTab();
       };
     }
+    bindScopeChipArrows("cfg");
     document.getElementById("cfg-login-btn").onclick = () => {
       const targets = targetProfilesForConfigs(rows);
       if (targets.length === 0) return MinabToast(T("minab_no_profiles_in_category", "No configs in this scope"));
@@ -1333,6 +1406,8 @@
           <div class="setting-row" data-bool="autoFailover"><div class="setting-info"><div class="setting-title">${E(T("minab_settings_failover_short", "Auto-failover"))}</div><div class="setting-sub">${E(T("minab_failover_summary", "Switch up to 3 healthy backups on drop while Minab is open"))}</div></div>${sw(s.autoFailover)}</div>
           <div class="setting-row" data-bool="netChangeReconnect"><div class="setting-info"><div class="setting-title">${E(T("netchange", "Reconnect on network change"))}</div><div class="setting-sub">${E(T("win_netchange_summary", "Automatically reconnect when switching between Wi-Fi and Ethernet networks"))}</div></div>${sw(s.netChangeReconnect)}</div>
           <div class="setting-row" data-bool="showSpeedNotification"><div class="setting-info"><div class="setting-title">${E(T("minab_show_speed_notification", "Show speed in System Tray tooltip"))}</div><div class="setting-sub">${E(T("win_speed_tray_summary", "Display live download and upload speed when hovering the tray icon"))}</div></div>${sw(s.showSpeedNotification)}</div>
+          <div class="setting-row" data-bool="showConnectionPopup"><div class="setting-info"><div class="setting-title">${E(T("minab_conn_popup_title", "Connection pop-up alert"))}</div><div class="setting-sub">${E(T("win_conn_popup_summary", "Show a brief pop-up near the taskbar clock when VPN connects or disconnects"))}</div></div>${sw(s.showConnectionPopup !== false)}</div>
+          <div class="setting-row" data-bool="playConnectionSound"><div class="setting-info"><div class="setting-title">${E(T("minab_conn_sound_title", "Connection sound chime"))}</div><div class="setting-sub">${E(T("minab_conn_sound_summary", "Play a short gentle chime when VPN connects or disconnects"))}</div></div>${sw(s.playConnectionSound === true)}</div>
           <div class="setting-row" id="set-defvpn-row"><div class="setting-info"><div class="setting-title">${E(T("defaultvpn", "Default VPN"))}</div><div class="setting-sub">${E(defProf ? defProf.name : T("win_settings_default_vpn_none", "Not set (click to choose)"))}</div></div><span>›</span></div>
           <div class="setting-row" data-bool="keepVpnConnected"><div class="setting-info"><div class="setting-title">${E(T("keep_vpn_connected", "Connect on startup"))}</div><div class="setting-sub">${E(T("keep_vpn_connected_summary", ""))}</div></div>${sw(s.keepVpnConnected)}</div>
           <div class="setting-row" data-bool="startWithWindows"><div class="setting-info"><div class="setting-title">${E(T("win_start_with_windows", "Start with Windows"))}</div><div class="setting-sub">${E(T("win_start_with_windows_summary", "Launch Minab OpenVPN automatically at sign-in"))}</div></div>${sw(s.startWithWindows)}</div>
@@ -1612,6 +1687,9 @@
       T("win_feat_8", "System Tray integration, Floating Desktop Widget & Local Diagnostics Center"),
     ];
     const relNotes = (updateResult?.releaseNotes || "").trim();
+    const isUpdAvail = !!updateResult?.updateAvailable;
+    const isUpToDate = !!(updateResult && !updateResult.updateAvailable && !updateResult.failed && !updateResult.cancelled);
+    const updCardCls = isUpdAvail ? "update-card-available" : isUpToDate ? "update-card-uptodate" : "";
 
     el.innerHTML = `
       <div class="card">
@@ -1627,23 +1705,23 @@
         <div class="memorial-line">${E(T("minab_memorial", "In memory of 168 children of Minab"))}</div>
       </div>
 
-      <div class="card">
+      <div class="card ${updCardCls}">
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <span class="settings-card-title" style="margin:0;">${E(T("minab_about_update_card_title", "App updates"))}</span>
-          ${updateResult?.latestTag ? `<span class="pct-pill">${E(updateResult.latestTag)}</span>` : ""}
+          ${updateResult?.latestTag ? `<span class="pct-pill">${isUpToDate ? "✓ " : ""}${E(updateResult.latestTag)}</span>` : ""}
         </div>
         ${updateChecking
           ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);"><span class="spinner indigo"></span><span>${E(T("minab_update_checking", "Checking GitHub for updates…"))}</span></div>`
           : updateResult
           ? `
-            <div style="margin-top:8px;background:var(--stat-bg);padding:9px 11px;border-radius:9px;font-size:12px;font-weight:600;color:${updateResult.updateAvailable ? "var(--connected)" : updateResult.cancelled ? "var(--busy)" : "var(--text-primary)"};">
-              ${updateResult.cancelled ? E(T("minab_update_cancelled", "Update check cancelled.")) : updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
+            <div style="margin-top:8px;" class="${isUpdAvail ? "update-status-available" : isUpToDate ? "update-status-uptodate" : ""}" ${!isUpdAvail && !isUpToDate ? `style="background:var(--stat-bg);padding:9px 11px;border-radius:9px;font-size:12px;font-weight:600;color:${updateResult.cancelled ? "var(--busy)" : "var(--danger)"};"` : ""}>
+              ${updateResult.cancelled ? E(T("minab_update_cancelled", "Update check cancelled.")) : updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : isUpdAvail ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : `✓ ${E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}`}
             </div>
             ${relNotes ? `
-              <div style="font-size:11.5px;font-weight:700;color:var(--text-secondary);margin-top:8px;">${E(T("minab_whats_new", "What's new (%1$s)", updateResult.latestTag || appState.appVersion))}</div>
-              <div class="release-notes-box">${E(relNotes)}</div>` : ""}`
+              <div style="font-size:11.5px;font-weight:700;color:${isUpdAvail ? "#B45309" : isUpToDate ? "var(--connected)" : "var(--text-secondary)"};margin-top:8px;">${E(isUpdAvail ? T("minab_whats_new", "What's new") : T("minab_whats_new_installed", "What's new in your version"))} (${E(updateResult.latestTag || appState.appVersion)})</div>
+              <div class="release-notes-box ${isUpdAvail ? "notes-available" : isUpToDate ? "notes-uptodate" : ""}">${E(relNotes)}</div>` : ""}`
           : ""}
-        ${!updateChecking && updateResult?.updateAvailable && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${I.download(14)} <span>${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</span></button>` : ""}
+        ${!updateChecking && isUpdAvail && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${I.download(14)} <span>${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</span></button>` : ""}
         ${updateChecking
           ? `<button class="btn btn-danger-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${I.close(13)} <span>${E(T("cancel", "Cancel"))}</span></button>`
           : `<button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${E(T("minab_check_update", "Check for updates"))}</button>`}
@@ -1706,9 +1784,49 @@
     let urlInput = "";
     let sharedUser = "";
     let sharedPass = "";
+    let stagedItems = [];
     let onDocClick = null;
     let onDocKey = null;
     const cats = (appState?.categories || []).filter((c) => c.name !== "Uncategorized");
+
+    const pathBaseName = (p) => {
+      const s = String(p || "");
+      const parts = s.split(/[\\/]/);
+      return parts[parts.length - 1] || s;
+    };
+
+    const stageDroppedFiles = (dropped) => {
+      if (!dropped || dropped.length === 0) {
+        MinabToast("No files detected in drop — use Select buttons below");
+        return false;
+      }
+      let added = 0;
+      for (const f of dropped) {
+        if (!f || !f.name) continue;
+        const dup = stagedItems.some((it) => it.kind === "file" && it.name === f.name && it.file?.size === f.size);
+        if (!dup) {
+          stagedItems.push({ kind: "file", file: f, name: f.name });
+          added++;
+        }
+      }
+      if (added > 0) lastSummary = null;
+      return added > 0;
+    };
+
+    const stageExternalPaths = (paths) => {
+      if (!paths || paths.length === 0) return false;
+      let added = 0;
+      for (const p of paths) {
+        if (!p) continue;
+        const dup = stagedItems.some((it) => it.kind === "path" && it.path === p);
+        if (!dup) {
+          stagedItems.push({ kind: "path", path: p, name: pathBaseName(p) });
+          added++;
+        }
+      }
+      if (added > 0) lastSummary = null;
+      return added > 0;
+    };
 
     const cleanupDropdownListeners = () => {
       if (onDocClick) { document.removeEventListener("click", onDocClick); onDocClick = null; }
@@ -1735,6 +1853,8 @@
 
     const closeBulkOverlay = (goHome = false) => {
       cleanupDropdownListeners();
+      window.__minabProcessDropped = null;
+      window.__minabStageExternalPaths = null;
       activeDiagOverlayTab = null;
       redetectRenderFn = null;
       host.classList.add("hidden");
@@ -1764,6 +1884,22 @@
           </div>
         </div>
         <div class="overlay-body with-fab">
+          ${stagedItems.length > 0 ? `
+            <div class="card staged-import-card" id="bi-staged-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-weight:700;font-size:13px;color:var(--indigo-dark);">${E(T("minab_staged_import_title", "Ready to import (%1$d)", stagedItems.length))}</span>
+              </div>
+              <div class="staged-file-chips">
+                ${stagedItems.slice(0, 6).map((it) => `<span class="staged-file-chip">${E(it.name)}</span>`).join("")}
+                ${stagedItems.length > 6 ? `<span class="staged-file-chip">+${stagedItems.length - 6}</span>` : ""}
+              </div>
+              <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;">${E(T("minab_staged_import_hint", "Choose a group or enter username & password below, then click Import."))}</div>
+              <div class="action-row" style="margin-bottom:0;">
+                <button class="btn btn-primary" id="bi-staged-import">${I.download(14)} <span>${E(T("minab_staged_import_btn", "Import (%1$d)", stagedItems.length))}</span></button>
+                <button class="btn btn-outline" id="bi-staged-clear">${E(T("minab_staged_clear_btn", "Clear"))}</button>
+              </div>
+            </div>` : ""}
+
           ${lastSummary ? `
             <div class="card" style="border-color:var(--connected);background:var(--connected-bg);">
               <div style="font-weight:700;color:var(--connected);">${I.check(14)} <span>${E(T("minab_bulk_done_title", "Configs added successfully"))}</span></div>
@@ -1828,6 +1964,7 @@
           <div class="card">
             <div class="settings-card-title">${E(T("minab_bulk_step_login", "Shared login (optional)"))}</div>
             <div class="scope-box scope-green">${E(T("minab_bulk_credentials_scope_new", "Applies only to configs imported right now"))}</div>
+            ${appState?.hasSavedSharedCreds && appState?.savedSharedUsername ? `<button type="button" class="fill-saved-pill" id="bi-fill-saved">${I.key(12)} <span>${E(T("minab_fill_saved_login", "Use saved: %1$s", appState.savedSharedUsername))}</span></button>` : ""}
             <input class="input-box" id="bi-user" value="${E(sharedUser)}" placeholder="${E(T("minab_username", "Username"))}" style="margin-bottom:6px;" />
             <input class="input-box" id="bi-pass" value="${E(sharedPass)}" type="password" placeholder="${E(T("minab_password", "Password"))}" />
           </div>
@@ -1848,6 +1985,20 @@
       document.getElementById("bi-url-inp").oninput = (e) => { urlInput = e.target.value; };
       document.getElementById("bi-user").oninput = (e) => { sharedUser = e.target.value; };
       document.getElementById("bi-pass").oninput = (e) => { sharedPass = e.target.value; };
+      const fillSavedBtn = document.getElementById("bi-fill-saved");
+      if (fillSavedBtn) {
+        fillSavedBtn.onclick = async () => {
+          try {
+            const creds = await B.call("getSavedSharedCreds");
+            sharedUser = creds?.username || "";
+            sharedPass = creds?.password || "";
+            const uInp = document.getElementById("bi-user");
+            const pInp = document.getElementById("bi-pass");
+            if (uInp) uInp.value = sharedUser;
+            if (pInp) pInp.value = sharedPass;
+          } catch {}
+        };
+      }
 
       const wrap = document.getElementById("bi-group-wrap");
       const trig = document.getElementById("bi-group-trigger");
@@ -2019,27 +2170,93 @@
           MinabToast(err?.message || String(err));
         }
       };
-      window.__minabProcessDropped = processDroppedFiles;
+      window.__minabProcessDropped = (dropped) => {
+        if (stageDroppedFiles(dropped)) {
+          draw();
+          const body = host.querySelector(".overlay-body");
+          if (body) body.scrollTop = 0;
+        }
+      };
+      window.__minabStageExternalPaths = (paths) => {
+        if (stageExternalPaths(paths)) {
+          draw();
+          const body = host.querySelector(".overlay-body");
+          if (body) body.scrollTop = 0;
+        }
+      };
+      const stagedClrBtn = document.getElementById("bi-staged-clear");
+      if (stagedClrBtn) {
+        stagedClrBtn.onclick = () => {
+          stagedItems = [];
+          draw();
+        };
+      }
+      const stagedImpBtn = document.getElementById("bi-staged-import");
+      if (stagedImpBtn) {
+        stagedImpBtn.onclick = async () => {
+          if (stagedItems.length === 0) return;
+          const batch = stagedItems.slice();
+          stagedItems = [];
+          const droppedFiles = batch.filter((it) => it.kind === "file" && it.file).map((it) => it.file);
+          const extPaths = batch.filter((it) => it.kind === "path" && it.path).map((it) => it.path);
+          const combined = { imported: 0, skipped: 0, failed: 0, importedUuids: [] };
+          const mergeRes = (r) => {
+            if (!r || r.cancelled) return;
+            combined.imported += r.imported || 0;
+            combined.skipped += r.skipped || 0;
+            combined.failed += r.failed || 0;
+            if (Array.isArray(r.importedUuids)) combined.importedUuids.push(...r.importedUuids);
+          };
+          try {
+            const payload = buildImportPayload();
+            if (droppedFiles.length > 0) {
+              let r1 = await B.callWithFiles("importDroppedPaths", payload, droppedFiles);
+              if (r1?.needFallback) {
+                const files = [];
+                for (const f of droppedFiles) {
+                  const b64 = await fileToBase64(f);
+                  if (b64) files.push({ name: f.name, base64: b64 });
+                }
+                r1 = await B.call("importDroppedFiles", { ...payload, files });
+              }
+              mergeRes(r1);
+            }
+            if (extPaths.length > 0) {
+              const r2 = await B.call("importFilePaths", { paths: extPaths, ...payload });
+              mergeRes(r2);
+            }
+            await handleImportRes(combined);
+          } catch (err) {
+            MinabToast(err?.message || String(err));
+            draw();
+          }
+        };
+      }
       drop.onclick = () => document.getElementById("bi-pick-ovpn")?.click();
       drop.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("dragover"); };
       drop.ondragleave = () => drop.classList.remove("dragover");
-      drop.ondrop = async (e) => {
+      drop.ondrop = (e) => {
         e.preventDefault();
         e.stopPropagation();
         drop.classList.remove("dragover");
         document.getElementById("global-drop-overlay")?.classList.add("hidden");
         const dropped = Array.from(e.dataTransfer?.files || []);
-        await processDroppedFiles(dropped);
+        if (stageDroppedFiles(dropped)) {
+          draw();
+          const body = host.querySelector(".overlay-body");
+          if (body) body.scrollTop = 0;
+        }
       };
       draw._processDropped = processDroppedFiles;
       draw._processExternal = processExternalPaths;
     };
-    draw();
-    if (opts.initialDroppedFiles?.length && draw._processDropped) {
-      draw._processDropped(opts.initialDroppedFiles);
-    } else if (opts.initialExternalPaths?.length && draw._processExternal) {
-      draw._processExternal(opts.initialExternalPaths);
+    if (opts.initialDroppedFiles?.length) {
+      stageDroppedFiles(opts.initialDroppedFiles);
     }
+    if (opts.initialExternalPaths?.length) {
+      stageExternalPaths(opts.initialExternalPaths);
+    }
+    draw();
   }
 
   function openFaqOverlay() {
@@ -2202,11 +2419,28 @@
           <textarea class="log-pre" id="ed-raw" style="width:100%;min-height:240px;">${E(d.rawOvpn || "")}</textarea>
         </div>
         <div class="action-row">
+          <button class="btn btn-danger-outline" id="ed-del">${I.trash(14)} <span>${E(T("delete", "Delete"))}</span></button>
           <button class="btn btn-outline" id="ed-exp">${I.share(14)} <span>${E(T("win_export_ovpn", "Export clean .ovpn"))}</span></button>
           <button class="btn btn-primary" id="ed-save">${I.save(14)} <span>${E(T("save", "Save"))}</span></button>
         </div>
       </div>`;
     document.getElementById("ov-close").onclick = () => { activeDiagOverlayTab = null; host.classList.add("hidden"); };
+    document.getElementById("ed-del").onclick = () => {
+      D.confirm({
+        title: T("minab_delete_confirm_title", "Confirm deletion"),
+        message: T("minab_delete_config_confirm", "Delete \"%1$s\"?", d.name),
+        danger: true,
+        positiveText: T("delete", "Delete"),
+        onConfirm: async () => {
+          await B.call("deleteProfiles", { uuids: [uuid] });
+          selectedUuids.delete(uuid);
+          activeDiagOverlayTab = null;
+          host.classList.add("hidden");
+          MinabToast(T("minab_configs_deleted", "%1$d config(s) deleted.", 1));
+          await reloadState();
+        },
+      });
+    };
     document.getElementById("ed-exp").onclick = async () => {
       try {
         const r = await B.call("exportSingleOvpn", { uuid });
@@ -2495,7 +2729,12 @@
 
     B.on("externalFilesOpened", (p) => {
       if (Array.isArray(p?.paths) && p.paths.length > 0) {
-        openBulkImportOverlay({ initialExternalPaths: p.paths });
+        const bulkOpen = !!document.getElementById("bi-drop") && !document.getElementById("overlay-host")?.classList.contains("hidden");
+        if (bulkOpen && typeof window.__minabStageExternalPaths === "function") {
+          window.__minabStageExternalPaths(p.paths);
+        } else {
+          openBulkImportOverlay({ initialExternalPaths: p.paths });
+        }
       }
     });
 

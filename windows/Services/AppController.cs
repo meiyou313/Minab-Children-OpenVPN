@@ -21,6 +21,8 @@ public sealed class AppController : IDisposable
     private string _lastConnectError = string.Empty;
     private long _connectedAtTickMs;
     private string _connectedPhysicalNetSig = string.Empty;
+    private bool _wasConnectedForAlert;
+    private string _lastConnectedNameForAlert = string.Empty;
 
     public StorageService Storage { get; }
     public DiagnosticsService Diag { get; }
@@ -44,6 +46,7 @@ public sealed class AppController : IDisposable
 
     public event Action? StateSnapshotChanged;
     public event Action<string, object?>? UiEvent;
+    public event Action<bool, string>? ConnectionAlertRequested;
 
     public AppController(StorageService? customStorage = null)
     {
@@ -191,6 +194,30 @@ public sealed class AppController : IDisposable
 
         StateSnapshotChanged?.Invoke();
         UiEvent?.Invoke("connectionChanged", GetConnectionDto());
+
+        if (!Tester.IsRunning)
+        {
+            if (Vpn.State == VpnConnectState.Connected)
+            {
+                if (!_wasConnectedForAlert)
+                {
+                    _wasConnectedForAlert = true;
+                    _lastConnectedNameForAlert = Vpn.ActiveProfileName ?? string.Empty;
+                    ConnectionAlertRequested?.Invoke(true, _lastConnectedNameForAlert);
+                }
+                else if (!string.IsNullOrEmpty(Vpn.ActiveProfileName))
+                {
+                    _lastConnectedNameForAlert = Vpn.ActiveProfileName;
+                }
+            }
+            else if (Vpn.State == VpnConnectState.Disconnected && _wasConnectedForAlert)
+            {
+                _wasConnectedForAlert = false;
+                var prevName = _lastConnectedNameForAlert;
+                _lastConnectedNameForAlert = string.Empty;
+                ConnectionAlertRequested?.Invoke(false, prevName);
+            }
+        }
     }
 
     private void OnTrafficUpdated(long downBps, long upBps, long downBytes, long upBytes, long sinceMs)

@@ -11,6 +11,7 @@
 package de.blinkt.openvpn.minab;
 
 import android.app.Activity;
+import android.content.Context;
 
 public final class MinabUiBridge {
 
@@ -61,6 +62,8 @@ public final class MinabUiBridge {
         default void onPingServerStart(String uuid) {}
 
         default void onPingServerEnd(String uuid) {}
+
+        default void onVpnStateSynced(Context context) {}
     }
 
     private static volatile Handler sHandler;
@@ -146,5 +149,11 @@ public final class MinabUiBridge {
     public static void onPingServerEnd(String uuid) {
         Handler h = getHandler();
         if (h != null) h.onPingServerEnd(uuid);
+    }
+
+    public static void onVpnStateSynced(Context context) {
+        if (context == null) return;
+        Handler h = getHandler();
+        if (h != null) h.onVpnStateSynced(context.getApplicationContext());
     }
 }

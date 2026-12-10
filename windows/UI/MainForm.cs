@@ -1,10 +1,13 @@
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 using MinabOpenVPN.Core;
 using MinabOpenVPN.Services;
 
@@ -48,6 +51,7 @@ public sealed class MainForm : Form
     private readonly WebBridge _bridge;
     private readonly TrayManager? _tray;
     private readonly FloatingWidgetForm? _widget;
+    private readonly StatusToastForm? _statusToast;
     private readonly bool _smokeTest;
     private readonly string? _autoConnectUuid;
     private readonly bool _autoRealTest;
@@ -107,14 +111,20 @@ public sealed class MainForm : Form
 
         if (!smokeTest)
         {
-            _widget = new FloatingWidgetForm(_app, ShowAndFocus);
+            _widget = new FloatingWidgetForm(_app, ShowAndFocus, () =>
+            {
+                _tray?.Refresh();
+                _app.RaiseProfilesChanged();
+            });
             _tray = new TrayManager(_app, ShowAndFocus, SetWidgetVisible, ExitCleanly);
+            _statusToast = new StatusToastForm(ShowAndFocus);
             _app.StateSnapshotChanged += OnSnapshotChanged;
+            _app.ConnectionAlertRequested += OnConnectionAlertRequested;
             if (_app.Settings.FloatingWidgetEnabled)
                 _widget.Show();
         }
 
-        _bridge = new WebBridge(_app, this, SetWidgetVisible, () => _tray?.Refresh());
+        _bridge = new WebBridge(_app, this, SetWidgetVisible, RefreshChrome);
 
         _webView = new WebView2
         {
@@ -223,6 +233,86 @@ public sealed class MainForm : Form
         }
     }
 
+    private void RefreshChrome()
+    {
+        _tray?.Refresh();
+        if (_widget != null && !_widget.IsDisposed && _widget.Visible)
+            _widget.Invalidate();
+    }
+
+    private void OnConnectionAlertRequested(bool connected, string serverName)
+    {
+        if (IsDisposed || _smokeTest) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                if (_app.Settings.ShowConnectionPopup && _statusToast != null && !_statusToast.IsDisposed)
+                {
+                    var lang = ResolveAppLangCode();
+                    var title = ResolveAlertTitle(connected, lang);
+                    bool rtl = lang is "fa" or "ar";
+                    _statusToast.ShowAlert(connected, title, serverName, IsDarkMode(), rtl);
+                }
+                if (_app.Settings.PlayConnectionSound)
+                {
+                    ConnectionSoundPlayer.Play(connected);
+                }
+            });
+        }
+        catch { }
+    }
+
+    private string ResolveAppLangCode()
+    {
+        var setting = _app.Settings.Language;
+        if (string.IsNullOrWhiteSpace(setting) || setting.Equals("system", StringComparison.OrdinalIgnoreCase))
+        {
+            var iso = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
+            return iso is "fa" or "ar" or "tr" or "ru" or "de" or "fr" or "zh" ? iso : "en";
+        }
+        return setting.Trim().ToLowerInvariant();
+    }
+
+    private static string ResolveAlertTitle(bool connected, string lang)
+    {
+        var key = connected ? "minab_conn_alert_connected" : "minab_conn_alert_disconnected";
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "WebUI", "assets", "i18n", $"{lang}.json");
+            if (!File.Exists(path))
+                path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "WebUI", "assets", "i18n", $"{lang}.json"));
+            if (File.Exists(path))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty(key, out var el) && el.ValueKind == JsonValueKind.String)
+                {
+                    var v = el.GetString();
+                    if (!string.IsNullOrWhiteSpace(v)) return v;
+                }
+            }
+        }
+        catch { }
+        if (lang == "fa")
+            return connected ? "وی‌پی‌ان متصل شد" : "وی‌پی‌ان قطع شد";
+        return connected ? "VPN Connected" : "VPN Disconnected";
+    }
+
+    private bool IsDarkMode()
+    {
+        if (_app.Settings.ThemeMode == 2) return true;
+        if (_app.Settings.ThemeMode == 1) return false;
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var val = k?.GetValue("AppsUseLightTheme");
+            return val is int iv && iv == 0;
+        }
+        catch { return false; }
+    }
+
     private void OnSnapshotChanged()
     {
         if (IsDisposed) return;
@@ -243,6 +333,7 @@ public sealed class MainForm : Form
         if (_widget == null || _widget.IsDisposed) return;
         if (visible)
         {
+            _widget.EnsureOnScreen();
             if (!_widget.Visible) _widget.Show();
             _widget.Invalidate();
         }
@@ -327,8 +418,10 @@ public sealed class MainForm : Form
 
         _app.Diag.Breadcrumb("APP closed cleanly");
         _app.StateSnapshotChanged -= OnSnapshotChanged;
+        _app.ConnectionAlertRequested -= OnConnectionAlertRequested;
         _tray?.Dispose();
         _widget?.Close();
+        _statusToast?.Close();
         base.OnFormClosing(e);
     }
 
@@ -421,6 +514,7 @@ public sealed class MainForm : Form
             _smallAppIcon?.Dispose();
             _tray?.Dispose();
             _widget?.Dispose();
+            _statusToast?.Dispose();
             _webView?.Dispose();
         }
         base.Dispose(disposing);

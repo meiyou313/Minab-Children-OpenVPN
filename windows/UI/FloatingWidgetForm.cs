@@ -13,18 +13,27 @@ public sealed class FloatingWidgetForm : Form
     private static extern IntPtr CreateRoundRectRgn(
         int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
 
+    [DllImport("Gdi32.dll", EntryPoint = "DeleteObject")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
     private readonly AppController _app;
     private readonly Action _openMain;
+    private readonly Action? _onClosedByUser;
     private Point _dragStart;
     private bool _dragging;
+    private bool _hoverOrb;
+    private bool _hoverClose;
 
     private readonly Rectangle _orbRect = new(10, 10, 40, 40);
-    private readonly Rectangle _closeRect = new(192, 6, 16, 16);
+    private readonly Rectangle _closeRect = new(192, 6, 18, 18);
 
-    public FloatingWidgetForm(AppController app, Action openMain)
+    protected override bool ShowWithoutActivation => true;
+
+    public FloatingWidgetForm(AppController app, Action openMain, Action? onClosedByUser = null)
     {
         _app = app;
         _openMain = openMain;
+        _onClosedByUser = onClosedByUser;
 
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -45,16 +54,46 @@ public sealed class FloatingWidgetForm : Form
             Location = new Point(area.Right - Width - 20, area.Bottom - Height - 20);
         }
 
+        EnsureOnScreen();
         UpdateRoundRegion();
+    }
+
+    public void EnsureOnScreen()
+    {
+        var rect = new Rectangle(Left, Top, Width, Height);
+        bool visible = Screen.AllScreens.Any(sc =>
+        {
+            var inter = Rectangle.Intersect(sc.WorkingArea, rect);
+            return inter.Width >= 32 && inter.Height >= 24;
+        });
+        if (!visible)
+        {
+            var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
+            Location = new Point(area.Right - Width - 20, area.Bottom - Height - 20);
+        }
     }
 
     private void UpdateRoundRegion()
     {
+        IntPtr hrgn = IntPtr.Zero;
         try
         {
-            Region = Region.FromHrgn(CreateRoundRectRgn(0, 0, Width, Height, 22, 22));
+            hrgn = CreateRoundRectRgn(0, 0, Width, Height, 22, 22);
+            if (hrgn != IntPtr.Zero)
+            {
+                var prev = Region;
+                Region = Region.FromHrgn(hrgn);
+                prev?.Dispose();
+            }
         }
         catch { }
+        finally
+        {
+            if (hrgn != IntPtr.Zero)
+            {
+                try { DeleteObject(hrgn); } catch { }
+            }
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -71,8 +110,9 @@ public sealed class FloatingWidgetForm : Form
 
         g.Clear(bg);
         using (var bp = new Pen(border, 1.5f))
+        using (var borderPath = RoundedRect(new Rectangle(1, 1, Width - 3, Height - 3), 20))
         {
-            g.DrawPath(bp, RoundedRect(new Rectangle(1, 1, Width - 3, Height - 3), 20));
+            g.DrawPath(bp, borderPath);
         }
 
         // State-colored Mini Orb
@@ -85,9 +125,16 @@ public sealed class FloatingWidgetForm : Form
             _ => (Color.FromArgb(124, 127, 242), Color.FromArgb(75, 75, 200))
         };
 
+        if (_hoverOrb)
+        {
+            using var halo = new SolidBrush(Color.FromArgb(40, c1));
+            var haloRect = Rectangle.Inflate(_orbRect, 3, 3);
+            g.FillEllipse(halo, haloRect);
+        }
+
         using (var ob = new LinearGradientBrush(_orbRect, c1, c2, 45f))
             g.FillEllipse(ob, _orbRect);
-        using (var rim = new Pen(Color.FromArgb(140, Color.White), 1.4f))
+        using (var rim = new Pen(Color.FromArgb(_hoverOrb ? 210 : 140, Color.White), 1.4f))
             g.DrawEllipse(rim, _orbRect);
         using (var p = new Pen(Color.White, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
@@ -97,7 +144,8 @@ public sealed class FloatingWidgetForm : Form
 
         var profile = _app.FindProfile(_app.Vpn.ActiveProfileUuid) ??
                       _app.FindProfile(_app.Settings.DefaultVpnUuid) ??
-                      _app.LastUsedOrFirst();
+                      _app.LastUsedOrFirst() ??
+                      ProfileLogicService.BestProfile(_app.GetProfilesCopy(), _app.Stale);
         string title = !string.IsNullOrEmpty(_app.Vpn.ActiveProfileName)
             ? _app.Vpn.ActiveProfileName
             : (profile?.Name ?? "Minab OpenVPN");
@@ -114,15 +162,20 @@ public sealed class FloatingWidgetForm : Form
         using var subFont = new Font("Segoe UI", 8f, FontStyle.Regular);
         using var tBrush = new SolidBrush(textPrimary);
         using var sBrush = new SolidBrush(st == VpnConnectState.Connected ? Color.FromArgb(13, 179, 124) : textSecondary);
-        var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        using var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
-        g.DrawString(title, titleFont, tBrush, new RectangleF(58, 11, 134, 20), sf);
+        g.DrawString(title, titleFont, tBrush, new RectangleF(58, 11, 132, 20), sf);
         g.DrawString(sub, subFont, sBrush, new RectangleF(58, 32, 146, 18), sf);
 
         // Subtle close button (hides widget)
-        using var xPen = new Pen(textSecondary, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawLine(xPen, _closeRect.Left + 4, _closeRect.Top + 4, _closeRect.Right - 4, _closeRect.Bottom - 4);
-        g.DrawLine(xPen, _closeRect.Right - 4, _closeRect.Top + 4, _closeRect.Left + 4, _closeRect.Bottom - 4);
+        if (_hoverClose)
+        {
+            using var hoverBg = new SolidBrush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(24, 21, 26, 53));
+            g.FillEllipse(hoverBg, _closeRect);
+        }
+        using var xPen = new Pen(_hoverClose ? textPrimary : textSecondary, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawLine(xPen, _closeRect.Left + 5, _closeRect.Top + 5, _closeRect.Right - 5, _closeRect.Bottom - 5);
+        g.DrawLine(xPen, _closeRect.Right - 5, _closeRect.Top + 5, _closeRect.Left + 5, _closeRect.Bottom - 5);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -135,14 +188,31 @@ public sealed class FloatingWidgetForm : Form
             _app.Settings.FloatingWidgetEnabled = false;
             _app.SaveAllProfilesAndMeta();
             Hide();
+            _onClosedByUser?.Invoke();
             return;
         }
         if (_orbRect.Contains(e.Location))
         {
-            if (_app.Vpn.State != VpnConnectState.Disconnected)
+            if (_app.Tester.IsRunning || _app.Vpn.State == VpnConnectState.Disconnecting)
+                return;
+            if (_app.Vpn.State is VpnConnectState.Connected or VpnConnectState.Connecting)
+            {
                 _ = _app.Vpn.DisconnectAsync(true);
+            }
             else
-                _ = _app.ConnectBestAsync();
+            {
+                var target = _app.FindProfile(_app.Settings.DefaultVpnUuid)
+                             ?? _app.LastUsedOrFirst()
+                             ?? ProfileLogicService.BestProfile(_app.GetProfilesCopy(), _app.Stale);
+                if (target == null)
+                {
+                    _openMain();
+                    return;
+                }
+                if (!OpenVpnManager.IsAdministrator())
+                    _openMain();
+                _ = _app.ConnectOrToggleAsync(target.Uuid);
+            }
             return;
         }
         _dragging = true;
@@ -152,8 +222,32 @@ public sealed class FloatingWidgetForm : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (!_dragging) return;
-        Location = new Point(Left + e.X - _dragStart.X, Top + e.Y - _dragStart.Y);
+        if (_dragging)
+        {
+            Location = new Point(Left + e.X - _dragStart.X, Top + e.Y - _dragStart.Y);
+            return;
+        }
+        bool nextOrb = _orbRect.Contains(e.Location);
+        bool nextClose = _closeRect.Contains(e.Location);
+        Cursor = (nextOrb || nextClose) ? Cursors.Hand : Cursors.Default;
+        if (nextOrb != _hoverOrb || nextClose != _hoverClose)
+        {
+            _hoverOrb = nextOrb;
+            _hoverClose = nextClose;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        Cursor = Cursors.Default;
+        if (_hoverOrb || _hoverClose)
+        {
+            _hoverOrb = false;
+            _hoverClose = false;
+            Invalidate();
+        }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -162,6 +256,7 @@ public sealed class FloatingWidgetForm : Form
         if (_dragging)
         {
             _dragging = false;
+            EnsureOnScreen();
             _app.Settings.FloatingWidgetX = Left;
             _app.Settings.FloatingWidgetY = Top;
             _app.SaveAllProfilesAndMeta();

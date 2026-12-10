@@ -1,6 +1,7 @@
 param(
-    [string]$Version = "0.9.8.3",
-    [switch]$SkipOpenVpnFetch
+    [string]$Version = "0.9.9.0",
+    [switch]$SkipOpenVpnFetch,
+    [switch]$SkipSmokeTest
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,12 +56,16 @@ Minab OpenVPN Windows Beta v$Version (x64)
 4. Bundled engines: OpenVPN 2.6.23 + Wintun 0.14.1 (OpenSSL 3.6.5) + WinDivert 2.2.2 (signed).
 "@ | Set-Content -Path (Join-Path $pubDir "README.txt") -Encoding UTF8
 
-$exePath = Join-Path $pubDir "MinabOpenVPN.exe"
-$smokeProc = Start-Process -FilePath $exePath -ArgumentList "--smoke-test" -Wait -PassThru
-if ($smokeProc.ExitCode -ne 0) {
-    throw "MinabOpenVPN.exe --smoke-test failed with exit code $($smokeProc.ExitCode)"
+if (-not $SkipSmokeTest) {
+    $exePath = Join-Path $pubDir "MinabOpenVPN.exe"
+    $smokeProc = Start-Process -FilePath $exePath -ArgumentList "--smoke-test" -Wait -PassThru
+    if ($smokeProc.ExitCode -ne 0) {
+        throw "MinabOpenVPN.exe --smoke-test failed with exit code $($smokeProc.ExitCode)"
+    }
+    Write-Host "Smoke test PASSED (exit code 0)."
+} else {
+    Write-Host "Skipping interactive WebView2 smoke test (-SkipSmokeTest)."
 }
-Write-Host "Smoke test PASSED (exit code 0)."
 
 Write-Host "6/6 Packaging $zipPath..."
 if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }

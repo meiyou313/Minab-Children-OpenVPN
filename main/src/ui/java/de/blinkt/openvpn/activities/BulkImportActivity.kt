@@ -89,7 +89,15 @@ class BulkImportActivity : BaseActivity() {
     private lateinit var skipGeoIpButton: Button
     private lateinit var doneButton: Button
     private lateinit var footerBackButton: Button
+    private lateinit var stagedCard: View
+    private lateinit var stagedTitleView: TextView
+    private lateinit var stagedFilesView: TextView
+    private lateinit var stagedImportButton: Button
+    private lateinit var stagedClearButton: Button
 
+    private data class StagedFile(val name: String, val bytes: ByteArray, val isZip: Boolean)
+
+    private val stagedExternalFiles = mutableListOf<StagedFile>()
     private var restoreSummary: String? = null
     private var selectedCategory: String? = null
     private var selectedCount: Int = 0
@@ -120,6 +128,24 @@ class BulkImportActivity : BaseActivity() {
         skipGeoIpButton = findViewById(R.id.minab_bulk_skip_geoip)
         doneButton = findViewById(R.id.minab_bulk_done_btn)
         footerBackButton = findViewById(R.id.minab_bulk_footer_back)
+        stagedCard = findViewById(R.id.minab_bulk_staged_card)
+        stagedTitleView = findViewById(R.id.minab_bulk_staged_title)
+        stagedFilesView = findViewById(R.id.minab_bulk_staged_files)
+        stagedImportButton = findViewById(R.id.minab_bulk_staged_import_btn)
+        stagedClearButton = findViewById(R.id.minab_bulk_staged_clear_btn)
+        stagedClearButton.setOnClickListener {
+            stagedExternalFiles.clear()
+            renderStagedCard()
+        }
+        stagedImportButton.setOnClickListener {
+            if (stagedExternalFiles.isEmpty()) return@setOnClickListener
+            val batch = stagedExternalFiles.toList()
+            stagedExternalFiles.clear()
+            renderStagedCard()
+            maybeAskCredentialsThen { user, pass ->
+                startStagedImport(batch, user, pass)
+            }
+        }
         usernameField = findViewById(R.id.minab_bulk_username)
         passwordField = findViewById(R.id.minab_bulk_password)
         applyAllBox = findViewById(R.id.minab_bulk_apply_all)
@@ -252,47 +278,98 @@ class BulkImportActivity : BaseActivity() {
 
         val candidates = rawUris.toList()
         lifecycleScope.launch(Dispatchers.IO) {
-            val valid = candidates.filter { isSupportedExternalUri(it) }
+            val loaded = mutableListOf<StagedFile>()
+            for (uri in candidates) {
+                val rawName = displayName(uri)?.trim().takeIf { !it.isNullOrEmpty() }
+                    ?: uri.lastPathSegment?.substringAfterLast('/')?.trim().takeIf { !it.isNullOrEmpty() }
+                    ?: "config.ovpn"
+                val bytes = try {
+                    contentResolver.openInputStream(uri)?.use { readAllBytes(it, MAX_ZIP_BYTES) }
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                if (bytes.isEmpty()) continue
+                val zip = isZipName(rawName) || isZipBytes(bytes)
+                if (zip || isSupportedExternalContent(rawName, bytes)) {
+                    loaded.add(StagedFile(rawName, bytes, zip))
+                }
+            }
             withContext(Dispatchers.Main) {
-                if (valid.isEmpty()) {
+                if (loaded.isEmpty()) {
                     Toast.makeText(
                         this@BulkImportActivity,
                         R.string.minab_no_files_picked,
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
-                    onFilesPicked(valid)
+                    for (item in loaded) {
+                        val dup = stagedExternalFiles.any {
+                            it.name.equals(item.name, ignoreCase = true) && it.bytes.size == item.bytes.size
+                        }
+                        if (!dup) stagedExternalFiles.add(item)
+                    }
+                    renderStagedCard()
+                    rootScroll.post { rootScroll.smoothScrollTo(0, 0) }
                 }
             }
         }
     }
 
-    private fun isSupportedExternalUri(uri: Uri): Boolean {
-        val name = (displayName(uri) ?: uri.lastPathSegment ?: "").lowercase()
-        if (name.endsWith(".ovpn") || name.endsWith(".conf") || name.endsWith(".zip")) {
-            return true
+    private fun isSupportedExternalContent(name: String, bytes: ByteArray): Boolean {
+        val lower = name.lowercase()
+        if (lower.endsWith(".ovpn") || lower.endsWith(".conf")) return true
+        val sampleLen = bytes.size.coerceAtMost(4096)
+        val head = String(bytes, 0, sampleLen, Charsets.UTF_8).lowercase()
+        return head.contains("remote ") ||
+            head.contains("\nclient") ||
+            head.startsWith("client") ||
+            head.contains("dev tun") ||
+            head.contains("<ca>") ||
+            head.contains("proto ") ||
+            head.contains("auth-user-pass")
+    }
+
+    private fun renderStagedCard() {
+        if (!::stagedCard.isInitialized) return
+        if (stagedExternalFiles.isEmpty()) {
+            stagedCard.visibility = View.GONE
+            return
         }
-        return try {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                val buf = ByteArray(4096)
-                val n = stream.read(buf)
-                if (n <= 0) return false
-                if (n >= 4 && buf[0] == 'P'.code.toByte() && buf[1] == 'K'.code.toByte() &&
-                    buf[2] == 3.toByte() && buf[3] == 4.toByte()
-                ) {
-                    return true
+        val count = stagedExternalFiles.size
+        stagedCard.visibility = View.VISIBLE
+        stagedTitleView.text = getString(R.string.minab_staged_import_title, count)
+        val previewNames = stagedExternalFiles.take(6).joinToString(" · ") { it.name }
+        val extra = if (count > 6) " +${count - 6}" else ""
+        stagedFilesView.text = previewNames + extra
+        stagedImportButton.text = getString(R.string.minab_staged_import_btn, count)
+    }
+
+    private fun startStagedImport(batch: List<StagedFile>, batchUser: String?, batchPass: String?) {
+        selectedCount = batch.size
+        runImport(batchUser, batchPass) { result, opts ->
+            var done = 0
+            for (item in batch) {
+                try {
+                    if (item.isZip) {
+                        importZipBytes(item.bytes, opts, result)
+                    } else {
+                        BulkImportHelper.importOne(
+                            this,
+                            ByteArrayInputStream(item.bytes),
+                            item.name,
+                            opts,
+                            result
+                        )
+                    }
+                } catch (_: Exception) {
+                    result.failed++
+                    result.failedNames.add(item.name)
                 }
-                val head = String(buf, 0, n, Charsets.UTF_8).lowercase()
-                head.contains("remote ") ||
-                    head.contains("\nclient") ||
-                    head.startsWith("client") ||
-                    head.contains("dev tun") ||
-                    head.contains("<ca>") ||
-                    head.contains("proto ") ||
-                    head.contains("auth-user-pass")
-            } ?: false
-        } catch (_: Exception) {
-            false
+                done++
+                withContext(Dispatchers.Main) { updateProgress(done, batch.size) }
+                if (result.imported + result.failed >= BulkImportHelper.MAX_FILES_PER_IMPORT) break
+            }
+            result
         }
     }
 
@@ -880,6 +957,8 @@ class BulkImportActivity : BaseActivity() {
         applyButton.isEnabled = !busy
         fetchButton.isEnabled = !busy
         restoreButton.isEnabled = !busy
+        if (::stagedImportButton.isInitialized) stagedImportButton.isEnabled = !busy
+        if (::stagedClearButton.isInitialized) stagedClearButton.isEnabled = !busy
     }
 
     private fun importZipBytes(

@@ -7,6 +7,7 @@
 package de.blinkt.openvpn.minab
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.Keep
 import de.blinkt.openvpn.R
@@ -135,6 +136,10 @@ object MinabUiBridgeImpl {
 
             override fun onPingServerEnd(uuid: String?) {
                 MinabConnectState.onPingServerEnd(uuid)
+            }
+
+            override fun onVpnStateSynced(context: Context) {
+                MinabWidgetProvider.updateAllWidgets(context)
             }
         })
     }

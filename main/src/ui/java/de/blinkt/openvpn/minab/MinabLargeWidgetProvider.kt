@@ -18,11 +18,15 @@ class MinabLargeWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        MinabWidgetProvider.updateLargeWidgets(
-            context,
-            appWidgetManager,
-            appWidgetIds,
-            MinabWidgetProvider.currentSnapshot(context)
-        )
+        val pending = goAsync()
+        val appCtx = context.applicationContext
+        MinabWidgetProvider.runAsyncWithFinish(pending) {
+            MinabWidgetProvider.updateLargeWidgets(
+                appCtx,
+                appWidgetManager,
+                appWidgetIds,
+                MinabWidgetProvider.currentSnapshot(appCtx)
+            )
+        }
     }
 }

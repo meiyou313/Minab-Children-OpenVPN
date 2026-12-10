@@ -88,6 +88,7 @@ public sealed class TrayManager : IDisposable
             _app.Settings.FloatingWidgetEnabled = !_app.Settings.FloatingWidgetEnabled;
             _app.SaveAllProfilesAndMeta();
             _toggleWidget(_app.Settings.FloatingWidgetEnabled);
+            _app.RaiseProfilesChanged();
             Refresh();
         })
         {

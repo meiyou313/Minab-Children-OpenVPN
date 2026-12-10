@@ -463,5 +463,17 @@
     <string name="minab_history_copy_working">کپی سرورهای سالم</string>
     <string name="minab_history_share_working">اشتراک‌گذاری سالم‌ها (.zip)</string>
     <string name="minab_history_add_group_working">افزودن سالم‌ها به گروه</string>
+    <string name="minab_conn_popup_title">اعلان پاپ‌آپ اتصال و قطع</string>
+    <string name="minab_conn_popup_summary">نمایش اعلان کوتاه پاپ‌آپ هنگام وصل یا قطع شدن وی‌پی‌ان</string>
+    <string name="minab_conn_sound_title">صدای اعلان اتصال و قطع</string>
+    <string name="minab_conn_sound_summary">پخش صدای کوتاه و دلنشین هنگام وصل یا قطع شدن وی‌پی‌ان</string>
+    <string name="minab_conn_alert_connected">وی‌پی‌ان متصل شد</string>
+    <string name="minab_conn_alert_disconnected">وی‌پی‌ان قطع شد</string>
+    <string name="minab_conn_alert_channel_name">اعلان وضعیت اتصال</string>
+    <string name="minab_whats_new_installed">تغییرات نسخه نصب‌شده</string>
+    <string name="minab_staged_import_title">آماده افزودن (%1$d فایل)</string>
+    <string name="minab_staged_import_hint">در صورت نیاز گروه یا نام کاربری و رمز را پایین انتخاب کنید و سپس دکمه افزودن را بزنید.</string>
+    <string name="minab_staged_import_btn">افزودن (%1$d)</string>
+    <string name="minab_staged_clear_btn">پاک کردن</string>
 
 </resources>

@@ -29,6 +29,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
     private View mUpdateNotesBox;
     private TextView mUpdateBadge;
     private TextView mUpdateStatus;
+    private TextView mUpdateNotesLabel;
     private TextView mUpdateNotesBody;
     private Button mCheckButton;
     private Button mDownloadButton;
@@ -62,6 +63,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             mUpdateBadge = v.findViewById(R.id.minab_update_badge_pill);
             mUpdateStatus = v.findViewById(R.id.minab_update_status);
             mUpdateNotesBox = v.findViewById(R.id.minab_update_notes_box);
+            mUpdateNotesLabel = v.findViewById(R.id.minab_update_notes_label);
             mUpdateNotesBody = v.findViewById(R.id.minab_update_notes_body);
             mCheckButton = v.findViewById(R.id.minab_about_check_update);
             mDownloadButton = v.findViewById(R.id.minab_about_download_btn);
@@ -179,6 +181,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             if (mDownloadButton != null) mDownloadButton.setVisibility(View.GONE);
             if (mAssetsButton != null) mAssetsButton.setVisibility(View.GONE);
             if (mUpdateCard != null) mUpdateCard.setBackgroundResource(R.drawable.minab_card_bg);
+            mUpdateStatus.setBackgroundResource(R.drawable.minab_live_stats_bg);
             if (manual) {
                 mUpdateStatus.setText(getString(R.string.minab_update_failed));
                 mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_danger));
@@ -188,16 +191,22 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             }
         } else if (available) {
             if (mUpdateCard != null) {
-                mUpdateCard.setBackgroundResource(R.drawable.minab_connect_card_connected);
+                mUpdateCard.setBackgroundResource(R.drawable.minab_update_card_available);
             }
             if (mUpdateBadge != null) {
                 mUpdateBadge.setText(latestTag);
                 mUpdateBadge.setVisibility(View.VISIBLE);
             }
             mUpdateStatus.setText(getString(R.string.minab_about_update_ready, latestTag));
-            mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_connected));
+            mUpdateStatus.setBackgroundResource(R.drawable.minab_update_notes_available);
+            mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_update_avail_text));
             mUpdateStatus.setVisibility(View.VISIBLE);
             if (mUpdateNotesBox != null && mUpdateNotesBody != null) {
+                mUpdateNotesBox.setBackgroundResource(R.drawable.minab_update_notes_available);
+                if (mUpdateNotesLabel != null) {
+                    mUpdateNotesLabel.setText(R.string.minab_whats_new);
+                    mUpdateNotesLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_update_avail_text));
+                }
                 mUpdateNotesBody.setText(!notes.isEmpty() ? notes : getString(R.string.minab_update_no_notes));
                 mUpdateNotesBox.setVisibility(View.VISIBLE);
             }
@@ -209,13 +218,22 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
                 mAssetsButton.setVisibility(View.VISIBLE);
             }
         } else {
-            if (mUpdateCard != null) mUpdateCard.setBackgroundResource(R.drawable.minab_card_bg);
-            if (mUpdateBadge != null) mUpdateBadge.setVisibility(View.GONE);
-            mUpdateStatus.setText(getString(R.string.minab_about_up_to_date, mInstalledVersion));
-            mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_connected));
+            if (mUpdateCard != null) mUpdateCard.setBackgroundResource(R.drawable.minab_update_card_uptodate);
+            if (mUpdateBadge != null) {
+                mUpdateBadge.setText("✓ " + latestTag);
+                mUpdateBadge.setVisibility(View.VISIBLE);
+            }
+            mUpdateStatus.setText("✓ " + getString(R.string.minab_about_up_to_date, mInstalledVersion));
+            mUpdateStatus.setBackgroundResource(R.drawable.minab_update_notes_uptodate);
+            mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_update_current_text));
             mUpdateStatus.setVisibility(View.VISIBLE);
             if (mUpdateNotesBox != null && mUpdateNotesBody != null) {
                 if (!notes.isEmpty()) {
+                    mUpdateNotesBox.setBackgroundResource(R.drawable.minab_update_notes_uptodate);
+                    if (mUpdateNotesLabel != null) {
+                        mUpdateNotesLabel.setText(R.string.minab_whats_new_installed);
+                        mUpdateNotesLabel.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_update_current_text));
+                    }
                     mUpdateNotesBody.setText(notes);
                     mUpdateNotesBox.setVisibility(View.VISIBLE);
                 } else {

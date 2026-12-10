@@ -13,7 +13,7 @@ public sealed class UpdateService
 
     public UpdateService()
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN-Windows/0.9.8.9-beta");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd($"MinabOpenVPN-Windows/{AppConstants.VersionName}");
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 

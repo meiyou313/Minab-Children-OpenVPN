@@ -589,6 +589,7 @@ object MinabDialogs {
         val iconView = root.findViewById<ImageView>(R.id.minab_confirm_icon)
         val titleView = root.findViewById<TextView>(R.id.minab_confirm_title)
         val messageView = root.findViewById<TextView>(R.id.minab_confirm_message)
+        val buttonsRow = root.findViewById<LinearLayout>(R.id.minab_confirm_buttons)
         val neutralBtn = root.findViewById<Button>(R.id.minab_confirm_neutral)
         val cancelBtn = root.findViewById<Button>(R.id.minab_confirm_negative)
         val okBtn = root.findViewById<Button>(R.id.minab_confirm_positive)
@@ -602,6 +603,27 @@ object MinabDialogs {
             iconView.imageTintList = ColorStateList.valueOf(danger)
             iconView.visibility = View.VISIBLE
         }
+
+        // Stack all three actions vertically inside the card so long labels
+        // (e.g. "Remove from <group>", "Delete permanently", "Cancel") never overflow horizontally.
+        val density = context.resources.displayMetrics.density
+        val dp8 = (8f * density).toInt()
+        val minH = (42f * density).toInt()
+        fun stackedLp(withBottomMargin: Boolean) = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = if (withBottomMargin) dp8 else 0
+        }
+
+        buttonsRow.orientation = LinearLayout.VERTICAL
+        buttonsRow.removeAllViews()
+        okBtn.minHeight = minH
+        neutralBtn.minHeight = minH
+        cancelBtn.minHeight = minH
+        buttonsRow.addView(okBtn, stackedLp(true))
+        buttonsRow.addView(neutralBtn, stackedLp(true))
+        buttonsRow.addView(cancelBtn, stackedLp(false))
 
         neutralBtn.visibility = View.VISIBLE
         neutralBtn.text = neutralText

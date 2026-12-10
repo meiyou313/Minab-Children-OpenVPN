@@ -93,6 +93,14 @@
     <color name="minab_danger_border">#66DC2626</color>
     <color name="minab_connect_blocker_pill_bg">#E6151A35</color>
 
+    <!-- Update card & What's New distinction (Amber = update available, Emerald = up to date) -->
+    <color name="minab_update_avail_border">#F59E0B</color>
+    <color name="minab_update_avail_bg">#FFFBEB</color>
+    <color name="minab_update_avail_text">#B45309</color>
+    <color name="minab_update_current_border">#10B981</color>
+    <color name="minab_update_current_bg">#ECFDF5</color>
+    <color name="minab_update_current_text">#047857</color>
+
     <color name="switchbar">@android:color/darker_gray</color>
 
 

@@ -96,10 +96,13 @@ class MinimalUI: Fragment(), VpnStatus.StateListener {
                 result: ActivityResult ->
             if (result.resultCode == Activity.RESULT_OK) {
                 val uri = result.data?.data
-                val startImport = Intent(getActivity(), ConfigConverter::class.java)
-                startImport.setAction(ConfigConverter.IMPORT_PROFILE)
-                startImport.setData(uri)
-                startActivity(startImport)
+                if (uri != null) {
+                    val startImport = Intent(getActivity(), BulkImportActivity::class.java)
+                    startImport.setAction(Intent.ACTION_VIEW)
+                    startImport.setData(uri)
+                    startImport.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    startActivity(startImport)
+                }
             }
         }
     }

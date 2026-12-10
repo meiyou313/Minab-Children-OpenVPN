@@ -2744,10 +2744,13 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
     }
 
     private fun startConfigImport(uri: Uri?) {
-        val startImport = Intent(activity, ConfigConverter::class.java)
-        startImport.action = ConfigConverter.IMPORT_PROFILE
-        startImport.data = uri
-        startActivityForResult(startImport, IMPORT_PROFILE)
+        if (uri == null) return
+        val startImport = Intent(activity, BulkImportActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = uri
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(startImport)
     }
 
     private fun editVPN(profile: VpnProfile) {

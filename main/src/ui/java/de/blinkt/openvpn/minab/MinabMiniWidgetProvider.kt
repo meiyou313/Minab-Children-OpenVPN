@@ -18,11 +18,15 @@ class MinabMiniWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        MinabWidgetProvider.updateMiniWidgets(
-            context,
-            appWidgetManager,
-            appWidgetIds,
-            MinabWidgetProvider.currentSnapshot(context)
-        )
+        val pending = goAsync()
+        val appCtx = context.applicationContext
+        MinabWidgetProvider.runAsyncWithFinish(pending) {
+            MinabWidgetProvider.updateMiniWidgets(
+                appCtx,
+                appWidgetManager,
+                appWidgetIds,
+                MinabWidgetProvider.currentSnapshot(appCtx)
+            )
+        }
     }
 }

@@ -32,7 +32,7 @@ public final class MinabUpdateChecker {
     public static final String REPO_URL = "https://github.com/meiyou313/Minab-Children-OpenVPN";
     public static final String RELEASES_URL = REPO_URL + "/releases";
     private static final String API_URL =
-            "https://api.github.com/repos/meiyou313/Minab-Children-OpenVPN/releases?per_page=1";
+            "https://api.github.com/repos/meiyou313/Minab-Children-OpenVPN/releases?per_page=5";
 
     private static final String PREFS_NAME = "MinabUpdateCheck";
     private static final String KEY_LATEST_TAG = "latest_tag";
@@ -288,9 +288,20 @@ public final class MinabUpdateChecker {
             reader.close();
             JSONArray releases = new JSONArray(body.toString());
             if (releases.length() == 0) return null;
-            JSONObject first = releases.getJSONObject(0);
-            String tag = first.optString("tag_name", null);
-            if (tag == null || tag.isEmpty()) return null;
+            JSONObject first = null;
+            String bestTag = null;
+            for (int r = 0; r < releases.length(); r++) {
+                JSONObject cand = releases.optJSONObject(r);
+                if (cand == null || cand.optBoolean("draft", false)) continue;
+                String candTag = cand.optString("tag_name", null);
+                if (candTag == null || candTag.isEmpty()) continue;
+                if (first == null || isNewer(bestTag, candTag)) {
+                    first = cand;
+                    bestTag = candTag;
+                }
+            }
+            if (first == null) return null;
+            String tag = bestTag;
             String htmlUrl = first.optString("html_url", null);
             String notes = first.optString("body", "").trim();
             String apkUrl = null;

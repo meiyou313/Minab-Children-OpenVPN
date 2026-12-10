@@ -250,6 +250,11 @@ WIN_EXTRA_EN = {
     "win_export_ovpn": "Share / Export .ovpn",
     "win_connect_log": "OpenVPN Connection Log",
     "win_speed_test_done": "OpenSSL benchmark finished",
+    "win_conn_popup_summary": "Show a brief pop-up near the taskbar clock when VPN connects or disconnects",
+    "win_chips_scroll_left": "Scroll groups left",
+    "win_chips_scroll_right": "Scroll groups right",
+    "win_drop_global_title": "Drop .ovpn / .zip files to stage import",
+    "win_drop_global_sub": "Opens Bulk Import so you can pick a group or enter credentials first",
 }
 
 WIN_EXTRA_FA = {
@@ -279,6 +284,11 @@ WIN_EXTRA_FA = {
     "win_export_ovpn": "اشتراک / خروجی .ovpn",
     "win_connect_log": "گزارش لحظه‌ای اتصال OpenVPN",
     "win_speed_test_done": "بنچمارک سرعت OpenSSL انجام شد",
+    "win_conn_popup_summary": "نمایش اعلان کوتاه بالای ساعت نوار وظیفه هنگام وصل یا قطع شدن وی‌پی‌ان",
+    "win_chips_scroll_left": "اسکرول گروه‌ها به چپ",
+    "win_chips_scroll_right": "اسکرول گروه‌ها به راست",
+    "win_drop_global_title": "فایل‌های .ovpn یا .zip را برای افزودن رها کنید",
+    "win_drop_global_sub": "صفحه افزودن باز می‌شود تا ابتدا گروه یا نام کاربری و رمز را مشخص کنید",
 }
 
 

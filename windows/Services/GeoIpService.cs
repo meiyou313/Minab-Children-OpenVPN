@@ -17,7 +17,7 @@ public sealed class GeoIpService
         {
             Timeout = TimeSpan.FromMilliseconds(5000)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN/0.9.8.9");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd($"MinabOpenVPN/{AppConstants.VersionName}");
     }
 
     public async Task<PublicIpInfo?> CheckPublicIpAsync(CancellationToken ct = default)

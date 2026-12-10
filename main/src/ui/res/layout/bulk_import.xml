@@ -115,6 +115,74 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- Staged files opened from another app (lets user pick group & credentials first) -->
+        <LinearLayout
+            android:id="@+id/minab_bulk_staged_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/minab_group_highlight_box"
+            android:orientation="vertical"
+            android:padding="10dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/minab_bulk_staged_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/vazirmatn"
+                android:textColor="@color/minab_teal_dark"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/minab_bulk_staged_files"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/vazirmatn"
+                android:textColor="@color/minab_text_primary"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/minab_bulk_staged_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/vazirmatn"
+                android:text="@string/minab_staged_import_hint"
+                android:textColor="@color/minab_text_secondary"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/minab_bulk_staged_import_btn"
+                    style="@style/Minab.PrimaryButton"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:minHeight="38dp"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/minab_bulk_staged_clear_btn"
+                    style="@style/Minab.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:minHeight="38dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="@string/minab_staged_clear_btn"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- 2. Add Configs & Grouping Card -->
         <LinearLayout
             android:layout_width="match_parent"

@@ -33,4 +33,8 @@
     <color name="minab_badge_stale_bg">#272B3A</color>
     <color name="minab_badge_stale_border">#3D4359</color>
     <color name="minab_badge_stale_text">#94A3B8</color>
+    <color name="minab_update_avail_bg">#2A2112</color>
+    <color name="minab_update_avail_text">#FBBF24</color>
+    <color name="minab_update_current_bg">#122721</color>
+    <color name="minab_update_current_text">#34D399</color>
 </resources>

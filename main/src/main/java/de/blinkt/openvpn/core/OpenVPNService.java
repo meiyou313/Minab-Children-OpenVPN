@@ -72,6 +72,7 @@ import de.blinkt.openvpn.api.ExternalAppDatabase;
 import de.blinkt.openvpn.core.VpnStatus.ByteCountListener;
 import de.blinkt.openvpn.core.VpnStatus.StateListener;
 import de.blinkt.openvpn.minab.DataUsageStore;
+import de.blinkt.openvpn.minab.MinabWidgetSync;
 
 public class OpenVPNService extends VpnService implements StateListener, Callback, ByteCountListener, IOpenVPNServiceInternal {
     public static final String START_SERVICE = "de.blinkt.openvpn.START_SERVICE";
@@ -301,6 +302,7 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
         // too: it was never cleared (only set), so the UI kept
         // looking up a dead profile on every state update.
         VpnStatus.setConnectedVPNProfile(null);
+        MinabWidgetSync.onServiceStopped(this);
         if (!mStarting) {
             stopForeground(!mNotificationAlwaysVisible);
 
@@ -955,6 +957,7 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
         mCommandHandlerThread.quit();
         // Just in case, unregister for state
         VpnStatus.removeStateListener(this);
+        MinabWidgetSync.onServiceStopped(this);
         VpnStatus.flushLog();
     }
 
@@ -1467,6 +1470,11 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
         // Notification should be invisible in this state
 
         doSendBroadcast(state, level);
+        MinabWidgetSync.onServiceStateChanged(
+                this,
+                level,
+                VpnStatus.getLastConnectedVPNProfile(),
+                mProfile != null ? mProfile.getName() : null);
         if (mProcessThread == null && !mNotificationAlwaysVisible)
             return;
 
@@ -1495,6 +1503,11 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
 
     @Override
     public void setConnectedVPN(String uuid) {
+        MinabWidgetSync.onServiceStateChanged(
+                this,
+                VpnStatus.getLastLevel(),
+                uuid,
+                mProfile != null ? mProfile.getName() : null);
     }
 
     private void doSendBroadcast(String state, ConnectionStatus level) {
@@ -1514,6 +1527,13 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
         // per-interval deltas, clamped to >= 0 by TrafficHistory.
         DataUsageStore.record(this, diffIn, diffOut);
         if (mDisplayBytecount) {
+            int interval = Math.max(1, OpenVPNManagement.mBytecountInterval);
+            long downBps = Math.max(0L, diffIn / interval);
+            long upBps = Math.max(0L, diffOut / interval);
+            String widgetDown = "↓ " + humanReadableByteCount(downBps, true, getResources());
+            String widgetUp = "↑ " + humanReadableByteCount(upBps, true, getResources());
+            MinabWidgetSync.onServiceByteCount(this, widgetDown, widgetUp);
+
             // Minab v0.4: user setting (default on) for showing the
             // download/upload speed in the VPN notification. When off,
             // the notification keeps the last status text instead.

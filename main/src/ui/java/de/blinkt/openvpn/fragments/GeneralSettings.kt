@@ -46,6 +46,7 @@ import de.blinkt.openvpn.core.Preferences
 import de.blinkt.openvpn.core.ProfileManager
 import de.blinkt.openvpn.minab.FlagHelper
 import de.blinkt.openvpn.minab.MinabAllowedApps
+import de.blinkt.openvpn.minab.MinabConnectionAlert
 import de.blinkt.openvpn.minab.MinabCrashReporter
 import de.blinkt.openvpn.minab.MinabDialogs
 import de.blinkt.openvpn.minab.MinabProfileBus
@@ -54,6 +55,7 @@ import de.blinkt.openvpn.minab.MinabUpdateChecker
 
 class GeneralSettings : Fragment() {
     private lateinit var mPermReceiver: ActivityResultLauncher<String>
+    private lateinit var mNotifPermReceiver: ActivityResultLauncher<String>
     private lateinit var mExtapp: ExternalAppDatabase
     private var minabLatestTag: String? = null
     private var suppressSwitchCallbacks: Boolean = false
@@ -89,6 +91,8 @@ class GeneralSettings : Fragment() {
     private var switchFailover: SwitchCompat? = null
     private var switchNetchange: SwitchCompat? = null
     private var switchSpeedNotif: SwitchCompat? = null
+    private var switchConnPopup: SwitchCompat? = null
+    private var switchConnSound: SwitchCompat? = null
     private var switchBoot: SwitchCompat? = null
     private var switchEncrypt: SwitchCompat? = null
     private var switchProxy: SwitchCompat? = null
@@ -101,6 +105,17 @@ class GeneralSettings : Fragment() {
         super.onCreate(savedInstanceState)
         mPermReceiver = registerForActivityResult(RequestPermission()) {
             if (isAdded) updateLocalNetworkState()
+        }
+        mNotifPermReceiver = registerForActivityResult(RequestPermission()) { granted ->
+            if (!isAdded) return@registerForActivityResult
+            val ctx = context ?: return@registerForActivityResult
+            val prefs = Preferences.getDefaultSharedPreferences(ctx)
+            if (granted) {
+                prefs.edit().putBoolean(MinabConnectionAlert.PREF_CONN_POPUP, true).apply()
+            } else {
+                prefs.edit().putBoolean(MinabConnectionAlert.PREF_CONN_POPUP, false).apply()
+                revertSwitch(switchConnPopup, false)
+            }
         }
     }
 
@@ -153,6 +168,8 @@ class GeneralSettings : Fragment() {
         switchFailover = root.findViewById(R.id.minab_switch_failover)
         switchNetchange = root.findViewById(R.id.minab_switch_netchange)
         switchSpeedNotif = root.findViewById(R.id.minab_switch_speed_notif)
+        switchConnPopup = root.findViewById(R.id.minab_switch_conn_popup)
+        switchConnSound = root.findViewById(R.id.minab_switch_conn_sound)
         switchBoot = root.findViewById(R.id.minab_switch_boot)
         switchEncrypt = root.findViewById(R.id.minab_switch_encrypt)
         switchProxy = root.findViewById(R.id.minab_switch_proxy)
@@ -182,6 +199,40 @@ class GeneralSettings : Fragment() {
         bindBoolSwitch(root.findViewById(R.id.minab_settings_failover_row), switchFailover, prefs, "minab_failover")
         bindBoolSwitch(root.findViewById(R.id.minab_settings_netchange_row), switchNetchange, prefs, "netchangereconnect")
         bindBoolSwitch(root.findViewById(R.id.minab_settings_speed_notif_row), switchSpeedNotif, prefs, "minab_show_speed_notification")
+
+        root.findViewById<View>(R.id.minab_settings_conn_popup_row)?.setOnClickListener {
+            switchConnPopup?.toggle()
+        }
+        switchConnPopup?.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            if (!mExtapp.checkAllowingModifyingRemoteControl(ctx)) {
+                revertSwitch(switchConnPopup, !isChecked)
+                return@setOnCheckedChangeListener
+            }
+            if (isChecked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                mNotifPermReceiver.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return@setOnCheckedChangeListener
+            }
+            prefs.edit().putBoolean(MinabConnectionAlert.PREF_CONN_POPUP, isChecked).apply()
+        }
+
+        root.findViewById<View>(R.id.minab_settings_conn_sound_row)?.setOnClickListener {
+            switchConnSound?.toggle()
+        }
+        switchConnSound?.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchCallbacks) return@setOnCheckedChangeListener
+            if (!mExtapp.checkAllowingModifyingRemoteControl(ctx)) {
+                revertSwitch(switchConnSound, !isChecked)
+                return@setOnCheckedChangeListener
+            }
+            prefs.edit().putBoolean(MinabConnectionAlert.PREF_CONN_SOUND, isChecked).apply()
+            if (isChecked) {
+                MinabConnectionAlert.playPreview(ctx)
+            }
+        }
+
         bindBoolSwitch(root.findViewById(R.id.minab_settings_encrypt_row), switchEncrypt, prefs, "preferencryption")
         bindBoolSwitch(proxyRow, switchProxy, prefs, "usesystemproxy")
         bindBoolSwitch(root.findViewById(R.id.minab_settings_screenoff_row), switchScreenoff, prefs, "screenoff")
@@ -368,6 +419,8 @@ class GeneralSettings : Fragment() {
         switchFailover = null
         switchNetchange = null
         switchSpeedNotif = null
+        switchConnPopup = null
+        switchConnSound = null
         switchBoot = null
         switchEncrypt = null
         switchProxy = null
@@ -385,6 +438,8 @@ class GeneralSettings : Fragment() {
             switchFailover?.isChecked = prefs.getBoolean("minab_failover", true)
             switchNetchange?.isChecked = prefs.getBoolean("netchangereconnect", true)
             switchSpeedNotif?.isChecked = prefs.getBoolean("minab_show_speed_notification", true)
+            switchConnPopup?.isChecked = prefs.getBoolean(MinabConnectionAlert.PREF_CONN_POPUP, false)
+            switchConnSound?.isChecked = prefs.getBoolean(MinabConnectionAlert.PREF_CONN_SOUND, false)
             switchEncrypt?.isChecked = prefs.getBoolean("preferencryption", true)
             switchProxy?.isChecked = prefs.getBoolean("usesystemproxy", true)
             switchScreenoff?.isChecked = prefs.getBoolean("screenoff", false)
@@ -782,13 +837,17 @@ class GeneralSettings : Fragment() {
             val summaryStr = when {
                 latest == null -> getString(R.string.minab_update_failed)
                 available -> getString(R.string.minab_about_update_ready, latest)
-                else -> getString(R.string.minab_about_up_to_date, BuildConfig.VERSION_NAME)
+                else -> "✓ " + getString(R.string.minab_about_up_to_date, BuildConfig.VERSION_NAME)
             }
             statusText.text = summaryStr
             statusText.setTextColor(
                 ContextCompat.getColor(
                     ctx,
-                    if (latest == null) R.color.minab_danger else R.color.minab_connected
+                    when {
+                        latest == null -> R.color.minab_danger
+                        available -> R.color.minab_update_avail_text
+                        else -> R.color.minab_update_current_text
+                    }
                 )
             )
             updateSummaryView?.text = when {
@@ -800,26 +859,32 @@ class GeneralSettings : Fragment() {
             val notes = MinabUpdateChecker.getReleaseNotes(ctx)
             if (latest != null && (notes.isNotEmpty() || available)) {
                 notesHeader.visibility = View.VISIBLE
+                notesHeader.text = getString(
+                    if (available) R.string.minab_whats_new else R.string.minab_whats_new_installed
+                )
+                notesHeader.setTextColor(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (available) R.color.minab_update_avail_text else R.color.minab_update_current_text
+                    )
+                )
+                notesScroll.setBackgroundResource(
+                    if (available) R.drawable.minab_update_notes_available else R.drawable.minab_update_notes_uptodate
+                )
                 notesScroll.visibility = View.VISIBLE
                 notesBody.text = if (notes.isNotEmpty()) notes else getString(R.string.minab_update_no_notes)
             }
 
             val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            if (latest != null) {
+            if (latest != null && available) {
                 posBtn?.visibility = View.VISIBLE
-                if (available) {
-                    posBtn?.text = getString(R.string.minab_about_download_latest, latest)
-                    posBtn?.setOnClickListener {
-                        dialog.dismiss()
-                        MinabUpdateChecker.openLatestApkDownload(ctx)
-                    }
-                } else {
-                    posBtn?.setText(R.string.minab_about_open_release_assets)
-                    posBtn?.setOnClickListener {
-                        dialog.dismiss()
-                        MinabUpdateChecker.openLatestRelease(ctx)
-                    }
+                posBtn?.text = getString(R.string.minab_about_download_latest, latest)
+                posBtn?.setOnClickListener {
+                    dialog.dismiss()
+                    MinabUpdateChecker.openLatestApkDownload(ctx)
                 }
+            } else {
+                posBtn?.visibility = View.GONE
             }
             MinabProfileBus.notifyChanged()
         }

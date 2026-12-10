@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.9-beta";
-    public const int VersionCode = 36;
+    public const string VersionName = "0.9.9.0-beta";
+    public const int VersionCode = 37;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";
@@ -169,6 +169,8 @@ public sealed class AppSettings
     public bool AutoFailover { get; set; } = true;
     public bool NetChangeReconnect { get; set; } = true;
     public bool ShowSpeedNotification { get; set; } = true;
+    public bool ShowConnectionPopup { get; set; } = true;
+    public bool PlayConnectionSound { get; set; } = false;
     public string DefaultVpnUuid { get; set; } = string.Empty;
     public bool KeepVpnConnected { get; set; }
     public bool EncryptProfiles { get; set; } = true;

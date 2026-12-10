@@ -3,10 +3,10 @@
  * Copyright (c) 2026 Minab contributors.
  * Distributed under the GNU GPL v2, same as the base project.
  *
- * MinabWidgetProvider (v0.9.7): powers all three home-screen widgets
+ * MinabWidgetProvider (v0.9.8.9): powers all three home-screen widgets
  * (2×1 Compact Toggle, 1×1 Mini Power Orb, and 4×2 Status & Speed Dashboard).
- * All AppWidgetManager IPC runs on a single background executor, and live
- * speed pushes are throttled so the main thread is never stalled.
+ * Reconciles live :openvpn state via MinabWidgetSync + VpnStatus + MinabConnectState
+ * so widgets stay accurate even when the UI process is backgrounded or killed.
  */
 
 package de.blinkt.openvpn.minab
@@ -14,6 +14,7 @@ package de.blinkt.openvpn.minab
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -36,19 +37,72 @@ class MinabWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        updateCompactWidgets(context, appWidgetManager, appWidgetIds, currentSnapshot(context))
+        val pending = goAsync()
+        val appCtx = context.applicationContext
+        runAsyncWithFinish(pending) {
+            updateCompactWidgets(appCtx, appWidgetManager, appWidgetIds, currentSnapshot(appCtx))
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
+            MinabWidgetSync.ACTION_WIDGET_SYNC -> {
+                val appCtx = context.applicationContext
+                val levelName = intent.getStringExtra(MinabWidgetSync.EXTRA_LEVEL)
+                val level = try {
+                    if (!levelName.isNullOrBlank()) ConnectionStatus.valueOf(levelName) else null
+                } catch (_: Exception) {
+                    null
+                }
+                val uuid = intent.getStringExtra(MinabWidgetSync.EXTRA_UUID)
+                val profileName = intent.getStringExtra(MinabWidgetSync.EXTRA_PROFILE_NAME)
+                val downText = intent.getStringExtra(MinabWidgetSync.EXTRA_DOWN_TEXT)
+                val upText = intent.getStringExtra(MinabWidgetSync.EXTRA_UP_TEXT)
+                val isSpeedOnly = intent.getBooleanExtra(MinabWidgetSync.EXTRA_IS_SPEED_ONLY, false)
+
+                if (level == ConnectionStatus.LEVEL_CONNECTED) {
+                    if (!downText.isNullOrBlank()) lastDownSpeed = downText
+                    if (!upText.isNullOrBlank()) lastUpSpeed = upText
+                } else if (!isSpeedOnly) {
+                    lastDownSpeed = MinabWidgetSync.DEFAULT_DOWN_SPEED
+                    lastUpSpeed = MinabWidgetSync.DEFAULT_UP_SPEED
+                }
+
+                if (!isSpeedOnly && level != null) {
+                    MinabConnectState.onVpnStateUpdated(
+                        level = level,
+                        activeNow = MinabWidgetSync.isLevelActive(level),
+                        activeUuid = uuid?.takeIf { it.isNotBlank() }
+                    )
+                    MinabConnectionAlert.onServiceStateTransition(appCtx, level, profileName)
+                }
+
+                val pending = goAsync()
+                runAsyncWithFinish(pending) {
+                    if (isSpeedOnly) {
+                        updateLargeWidgetsSync(appCtx)
+                    } else {
+                        updateAllWidgetsSync(appCtx)
+                    }
+                }
+                return
+            }
             ACTION_TOGGLE -> {
-                toggleConnection(context)
-                updateAllWidgets(context)
+                val appCtx = context.applicationContext
+                val pending = goAsync()
+                runAsyncWithFinish(pending) {
+                    toggleConnection(appCtx)
+                    updateAllWidgetsSync(appCtx)
+                }
                 return
             }
             ACTION_CONNECT_BEST -> {
-                connectBestServer(context)
-                updateAllWidgets(context)
+                val appCtx = context.applicationContext
+                val pending = goAsync()
+                runAsyncWithFinish(pending) {
+                    connectBestServer(appCtx)
+                    updateAllWidgetsSync(appCtx)
+                }
                 return
             }
         }
@@ -59,18 +113,18 @@ class MinabWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE = "de.blinkt.openvpn.minab.WIDGET_TOGGLE"
         const val ACTION_CONNECT_BEST = "de.blinkt.openvpn.minab.WIDGET_CONNECT_BEST"
 
-        private val widgetExecutor = Executors.newSingleThreadExecutor()
+        internal val widgetExecutor = Executors.newSingleThreadExecutor()
 
         @Volatile
-        private var lastDownSpeed: String = "↓ 0 B/s"
+        private var lastDownSpeed: String = MinabWidgetSync.DEFAULT_DOWN_SPEED
 
         @Volatile
-        private var lastUpSpeed: String = "↑ 0 B/s"
+        private var lastUpSpeed: String = MinabWidgetSync.DEFAULT_UP_SPEED
 
         @Volatile
         private var lastSpeedPushMs: Long = 0L
 
-        internal enum class WidgetState { IDLE, CONNECTING, CONNECTED }
+        internal enum class WidgetState { IDLE, CONNECTING, CONNECTED, DISCONNECTING }
 
         internal data class WidgetSnapshot(
             val state: WidgetState,
@@ -81,12 +135,48 @@ class MinabWidgetProvider : AppWidgetProvider() {
             val upSpeed: String
         )
 
+        internal fun runAsyncWithFinish(pending: BroadcastReceiver.PendingResult?, task: () -> Unit) {
+            try {
+                widgetExecutor.execute {
+                    try {
+                        task()
+                    } catch (_: Exception) {
+                    } finally {
+                        try {
+                            pending?.finish()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                try {
+                    pending?.finish()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        internal fun isEffectivelyActive(context: Context): Boolean {
+            val live = MinabWidgetSync.readLiveSnapshot(context)
+            if (live != null) {
+                return live.active
+            }
+            return try {
+                VpnStatus.isVPNActive()
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         internal fun toggleConnection(context: Context) {
             try {
-                if (VpnStatus.isVPNActive()) {
-                    MinabVpnControl.disconnect(context)
+                val appContext = context.applicationContext
+                if (MinabConnectState.isDisconnectingNow()) {
+                    return
+                }
+                if (isEffectivelyActive(appContext)) {
+                    MinabVpnControl.disconnect(appContext)
                 } else {
-                    val appContext = context.applicationContext
                     val target = MinabVpnControl.lastUsedProfile(appContext)
                         ?: MinabVpnControl.bestProfile(appContext)
                     if (target != null) {
@@ -105,7 +195,7 @@ class MinabWidgetProvider : AppWidgetProvider() {
                 val best = MinabVpnControl.bestProfile(appContext)
                     ?: MinabVpnControl.lastUsedProfile(appContext)
                 if (best != null) {
-                    if (VpnStatus.isVPNActive()) MinabFailover.noteUserDisconnect()
+                    if (isEffectivelyActive(appContext)) MinabFailover.noteUserDisconnect()
                     MinabVpnControl.connect(appContext, best)
                 } else {
                     openMainApp(appContext)
@@ -128,25 +218,42 @@ class MinabWidgetProvider : AppWidgetProvider() {
             val appCtx = context.applicationContext
             try {
                 widgetExecutor.execute {
-                    try {
-                        val manager = AppWidgetManager.getInstance(appCtx)
-                        val compactIds = manager.getAppWidgetIds(
-                            ComponentName(appCtx, MinabWidgetProvider::class.java)
-                        )
-                        val miniIds = manager.getAppWidgetIds(
-                            ComponentName(appCtx, MinabMiniWidgetProvider::class.java)
-                        )
-                        val largeIds = manager.getAppWidgetIds(
-                            ComponentName(appCtx, MinabLargeWidgetProvider::class.java)
-                        )
-                        if (compactIds.isEmpty() && miniIds.isEmpty() && largeIds.isEmpty()) return@execute
-                        val snap = currentSnapshot(appCtx)
-                        if (compactIds.isNotEmpty()) updateCompactWidgets(appCtx, manager, compactIds, snap)
-                        if (miniIds.isNotEmpty()) updateMiniWidgets(appCtx, manager, miniIds, snap)
-                        if (largeIds.isNotEmpty()) updateLargeWidgets(appCtx, manager, largeIds, snap)
-                    } catch (_: Exception) {
-                    }
+                    updateAllWidgetsSync(appCtx)
                 }
+            } catch (_: Exception) {
+            }
+        }
+
+        internal fun updateAllWidgetsSync(appCtx: Context) {
+            try {
+                val manager = AppWidgetManager.getInstance(appCtx) ?: return
+                val compactIds = manager.getAppWidgetIds(
+                    ComponentName(appCtx, MinabWidgetProvider::class.java)
+                )
+                val miniIds = manager.getAppWidgetIds(
+                    ComponentName(appCtx, MinabMiniWidgetProvider::class.java)
+                )
+                val largeIds = manager.getAppWidgetIds(
+                    ComponentName(appCtx, MinabLargeWidgetProvider::class.java)
+                )
+                if (compactIds.isEmpty() && miniIds.isEmpty() && largeIds.isEmpty()) return
+                val snap = currentSnapshot(appCtx)
+                if (compactIds.isNotEmpty()) updateCompactWidgets(appCtx, manager, compactIds, snap)
+                if (miniIds.isNotEmpty()) updateMiniWidgets(appCtx, manager, miniIds, snap)
+                if (largeIds.isNotEmpty()) updateLargeWidgets(appCtx, manager, largeIds, snap)
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun updateLargeWidgetsSync(appCtx: Context) {
+            try {
+                val manager = AppWidgetManager.getInstance(appCtx) ?: return
+                val largeIds = manager.getAppWidgetIds(
+                    ComponentName(appCtx, MinabLargeWidgetProvider::class.java)
+                )
+                if (largeIds.isEmpty()) return
+                val snap = currentSnapshot(appCtx)
+                updateLargeWidgets(appCtx, manager, largeIds, snap)
             } catch (_: Exception) {
             }
         }
@@ -156,60 +263,72 @@ class MinabWidgetProvider : AppWidgetProvider() {
             lastDownSpeed = downText
             lastUpSpeed = upText
             val now = SystemClock.uptimeMillis()
-            if (now - lastSpeedPushMs < 3000L) return
+            if (now - lastSpeedPushMs < 2500L) return
             lastSpeedPushMs = now
             val appCtx = context.applicationContext
             try {
                 widgetExecutor.execute {
-                    try {
-                        val manager = AppWidgetManager.getInstance(appCtx)
-                        val largeIds = manager.getAppWidgetIds(
-                            ComponentName(appCtx, MinabLargeWidgetProvider::class.java)
-                        )
-                        if (largeIds.isEmpty()) return@execute
-                        val snap = currentSnapshot(appCtx)
-                        updateLargeWidgets(appCtx, manager, largeIds, snap)
-                    } catch (_: Exception) {
-                    }
+                    updateLargeWidgetsSync(appCtx)
                 }
             } catch (_: Exception) {
             }
         }
 
         internal fun currentSnapshot(context: Context): WidgetSnapshot {
-            val active = try {
-                VpnStatus.isVPNActive()
-            } catch (_: Exception) {
-                false
+            val live = MinabWidgetSync.readLiveSnapshot(context)
+            val isDisconnecting = MinabConnectState.isDisconnectingNow()
+            val pendingUuid = MinabConnectState.getPendingConnectUuid()
+
+            val active: Boolean
+            val level: ConnectionStatus
+            val uuid: String?
+            if (live != null) {
+                active = live.active
+                level = live.level ?: ConnectionStatus.LEVEL_NOTCONNECTED
+                uuid = live.uuid?.takeIf { it.isNotBlank() }
+            } else {
+                active = try {
+                    VpnStatus.isVPNActive()
+                } catch (_: Exception) {
+                    false
+                }
+                level = try {
+                    VpnStatus.getLastLevel() ?: ConnectionStatus.LEVEL_NOTCONNECTED
+                } catch (_: Exception) {
+                    ConnectionStatus.LEVEL_NOTCONNECTED
+                }
+                uuid = try {
+                    VpnStatus.getLastConnectedVPNProfile()?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                }
             }
-            val level = try {
-                VpnStatus.getLastLevel()
-            } catch (_: Exception) {
-                ConnectionStatus.LEVEL_NOTCONNECTED
-            }
-            val uuid = try {
-                VpnStatus.getLastConnectedVPNProfile()
-            } catch (_: Exception) {
-                null
-            }
+
             val hasSelected = !uuid.isNullOrBlank()
             val state = when {
+                isDisconnecting -> WidgetState.DISCONNECTING
                 active && level == ConnectionStatus.LEVEL_CONNECTED && hasSelected -> WidgetState.CONNECTED
-                (active && hasSelected) || level == ConnectionStatus.LEVEL_START ||
+                (active && hasSelected) ||
+                    level == ConnectionStatus.LEVEL_START ||
                     level == ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET ||
-                    level == ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED -> WidgetState.CONNECTING
+                    level == ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED ||
+                    !pendingUuid.isNullOrBlank() -> WidgetState.CONNECTING
                 else -> WidgetState.IDLE
             }
+
+            val lookupUuid = when {
+                !uuid.isNullOrBlank() && state != WidgetState.IDLE -> uuid
+                !pendingUuid.isNullOrBlank() && state == WidgetState.CONNECTING -> pendingUuid
+                else -> null
+            }
+
             val profile: VpnProfile? = try {
-                if (state != WidgetState.IDLE) {
-                    uuid?.let { ProfileManager.getIfPresent(context, it) }
-                        ?: MinabVpnControl.lastUsedProfile(context)
-                } else {
-                    MinabVpnControl.lastUsedProfile(context)
-                }
+                lookupUuid?.let { ProfileManager.getIfPresent(context, it) }
+                    ?: MinabVpnControl.lastUsedProfile(context)
             } catch (_: Exception) {
                 null
             }
+
             val flagRes = if (profile != null) {
                 try {
                     val res = FlagHelper.flagResForProfile(profile, context)
@@ -231,16 +350,34 @@ class MinabWidgetProvider : AppWidgetProvider() {
                 else
                     context.getString(R.string.minab_status_connected)
                 WidgetState.CONNECTING -> context.getString(R.string.minab_status_connecting)
+                WidgetState.DISCONNECTING -> context.getString(R.string.minab_status_disconnecting)
                 WidgetState.IDLE -> if (profile != null)
                     context.getString(R.string.minab_tap_to_connect)
                 else
                     context.getString(R.string.minab_widget_no_server)
             }
-            val down = if (state == WidgetState.CONNECTED) lastDownSpeed else "↓ 0 B/s"
-            val up = if (state == WidgetState.CONNECTED) lastUpSpeed else "↑ 0 B/s"
+
+            val down = if (state == WidgetState.CONNECTED) {
+                val liveDown = live?.takeIf { it.active }?.downText
+                if (!liveDown.isNullOrBlank() && liveDown != MinabWidgetSync.DEFAULT_DOWN_SPEED) liveDown
+                else lastDownSpeed
+            } else {
+                MinabWidgetSync.DEFAULT_DOWN_SPEED
+            }
+            val up = if (state == WidgetState.CONNECTED) {
+                val liveUp = live?.takeIf { it.active }?.upText
+                if (!liveUp.isNullOrBlank() && liveUp != MinabWidgetSync.DEFAULT_UP_SPEED) liveUp
+                else lastUpSpeed
+            } else {
+                MinabWidgetSync.DEFAULT_UP_SPEED
+            }
+
+            val resolvedName = profile?.mName
+                ?: live?.profileName?.takeIf { it.isNotBlank() && state != WidgetState.IDLE }
+
             return WidgetSnapshot(
                 state = state,
-                serverName = profile?.mName,
+                serverName = resolvedName,
                 serverSub = sub,
                 flagRes = flagRes,
                 downSpeed = down,
@@ -250,19 +387,19 @@ class MinabWidgetProvider : AppWidgetProvider() {
 
         private fun cardBgFor(state: WidgetState): Int = when (state) {
             WidgetState.CONNECTED -> R.drawable.minab_widget_card_connected
-            WidgetState.CONNECTING -> R.drawable.minab_widget_card_connecting
+            WidgetState.CONNECTING, WidgetState.DISCONNECTING -> R.drawable.minab_widget_card_connecting
             WidgetState.IDLE -> R.drawable.minab_widget_card_idle
         }
 
         private fun orbBgFor(state: WidgetState): Int = when (state) {
             WidgetState.CONNECTED -> R.drawable.minab_widget_orb_connected
-            WidgetState.CONNECTING -> R.drawable.minab_widget_orb_connecting
+            WidgetState.CONNECTING, WidgetState.DISCONNECTING -> R.drawable.minab_widget_orb_connecting
             WidgetState.IDLE -> R.drawable.minab_widget_orb_idle
         }
 
         private fun pillBgFor(state: WidgetState): Int = when (state) {
             WidgetState.CONNECTED -> R.drawable.minab_widget_state_pill_connected
-            WidgetState.CONNECTING -> R.drawable.minab_widget_state_pill_connecting
+            WidgetState.CONNECTING, WidgetState.DISCONNECTING -> R.drawable.minab_widget_state_pill_connecting
             WidgetState.IDLE -> R.drawable.minab_widget_state_pill_idle
         }
 
@@ -302,6 +439,7 @@ class MinabWidgetProvider : AppWidgetProvider() {
             val stateLabel = when (snap.state) {
                 WidgetState.CONNECTED -> context.getString(R.string.minab_status_connected)
                 WidgetState.CONNECTING -> context.getString(R.string.minab_status_connecting)
+                WidgetState.DISCONNECTING -> context.getString(R.string.minab_status_disconnecting)
                 WidgetState.IDLE -> context.getString(R.string.minab_tap_to_connect)
             }
             val serverLabel = snap.serverName ?: context.getString(R.string.minab_widget_ready)
@@ -338,11 +476,13 @@ class MinabWidgetProvider : AppWidgetProvider() {
             val label = when (snap.state) {
                 WidgetState.CONNECTED -> context.getString(R.string.minab_status_connected)
                 WidgetState.CONNECTING -> "…"
+                WidgetState.DISCONNECTING -> "…"
                 WidgetState.IDLE -> "Minab"
             }
             val labelColor = when (snap.state) {
                 WidgetState.CONNECTED -> Color.parseColor("#34D399")
                 WidgetState.CONNECTING -> Color.parseColor("#FBBF24")
+                WidgetState.DISCONNECTING -> Color.parseColor("#FB7185")
                 WidgetState.IDLE -> Color.parseColor("#E2E8F0")
             }
             val togglePi = togglePendingIntent(context, 102)
@@ -369,11 +509,13 @@ class MinabWidgetProvider : AppWidgetProvider() {
             val pillLabel = when (snap.state) {
                 WidgetState.CONNECTED -> context.getString(R.string.minab_status_connected)
                 WidgetState.CONNECTING -> context.getString(R.string.minab_status_connecting)
+                WidgetState.DISCONNECTING -> context.getString(R.string.minab_status_disconnecting)
                 WidgetState.IDLE -> context.getString(R.string.minab_status_disconnected)
             }
             val pillTextColor = when (snap.state) {
                 WidgetState.CONNECTED -> Color.parseColor("#34D399")
                 WidgetState.CONNECTING -> Color.parseColor("#FBBF24")
+                WidgetState.DISCONNECTING -> Color.parseColor("#FB7185")
                 WidgetState.IDLE -> Color.parseColor("#E2E8F0")
             }
             val serverTitle = snap.serverName ?: context.getString(R.string.minab_widget_ready)

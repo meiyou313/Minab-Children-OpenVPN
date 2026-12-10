@@ -21,6 +21,7 @@ import androidx.annotation.RequiresApi;
 
 import de.blinkt.openvpn.BuildConfig;
 import de.blinkt.openvpn.core.VpnStatus.LogLevel;
+import de.blinkt.openvpn.minab.MinabUiBridge;
 
 import java.io.DataInputStream;
 import java.io.File;
@@ -53,6 +54,7 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
                 level, Intent intent) throws RemoteException {
             Intent newIntent = reCreateIntent(intent);
             VpnStatus.updateStateString(state, msg, resid, level, newIntent);
+            MinabUiBridge.onVpnStateSynced(mContext);
         }
 
         private Intent reCreateIntent(Intent intent) {
@@ -74,6 +76,7 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
         @Override
         public void connectedVPN(String uuid) throws RemoteException {
             VpnStatus.setConnectedVPNProfile(uuid);
+            MinabUiBridge.onVpnStateSynced(mContext);
         }
 
         @Override
@@ -103,6 +106,7 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
 
                     /* notify the backend :openvpn process of changes in profiles */
                     VpnStatus.addProfileStateListener(StatusListener.this);
+                    MinabUiBridge.onVpnStateSynced(mContext);
 
                     short len = fd.readShort();
                     byte[] buf = new byte[65336];
@@ -136,6 +140,7 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
             serviceStatus = null;
             VpnStatus.removeLogListener(StatusListener.this);
             VpnStatus.removeProfileStateListener(StatusListener.this);
+            MinabUiBridge.onVpnStateSynced(mContext);
         }
 
     };
