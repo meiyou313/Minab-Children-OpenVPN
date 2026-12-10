@@ -334,7 +334,9 @@ public static partial class OvpnParser
         if (includeOnlySplitTunnel)
         {
             sb.AppendLine("pull-filter ignore \"redirect-gateway\"");
-            sb.AppendLine("pull-filter ignore \"route\"");
+            sb.AppendLine("pull-filter ignore \"route \"");
+            sb.AppendLine("pull-filter ignore \"ifconfig-ipv6\"");
+            sb.AppendLine("pull-filter ignore \"route-ipv6\"");
             sb.AppendLine("route 0.0.0.0 0.0.0.0 vpn_gateway 9999");
         }
         else if (!hasBlockOutsideDns && !hasRouteNoPull)

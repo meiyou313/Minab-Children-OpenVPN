@@ -149,7 +149,22 @@ def sync_logo_and_icon() -> None:
     except Exception:
         pass
     (ASSETS_OUT / "logo.png").write_bytes(png_bytes)
-    (WIN_ASSETS / "minab.ico").write_bytes(build_ico_from_png(png_bytes))
+    ico_bytes = None
+    try:
+        from PIL import Image
+        import io
+
+        im_ico = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        ico_buf = io.BytesIO()
+        im_ico.save(
+            ico_buf,
+            format="ICO",
+            sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+        ico_bytes = ico_buf.getvalue()
+    except Exception:
+        ico_bytes = build_ico_from_png(png_bytes)
+    (WIN_ASSETS / "minab.ico").write_bytes(ico_bytes)
 
 
 def clean_android_string(raw: str) -> str:

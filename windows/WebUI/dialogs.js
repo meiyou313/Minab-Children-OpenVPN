@@ -103,6 +103,8 @@
     bug: (s = 15) => svg('<rect x="8" y="6" width="8" height="14" rx="4"/><path d="m19 7-3 2"/><path d="m5 7 3 2"/><path d="m19 19-3-2"/><path d="m5 19 3-2"/><path d="M20 13h-4"/><path d="M4 13h4"/><path d="m10 4 1 2"/><path d="m14 4-1 2"/>', s),
     fastForward: (s = 15) => svg('<polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>', s),
     grid: (s = 14) => svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>', s),
+    file: (s = 15) => svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>', s),
+    info: (s = 15) => svg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', s),
     chevronDown: (s = 14) => svg('<polyline points="6 9 12 15 18 9"/>', s),
     download: (s = 15) => svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>', s),
     check: (s = 13) => svg('<polyline points="20 6 9 17 4 12"/>', s),
@@ -848,13 +850,15 @@
       await renderHistory();
     },
 
-    showUpdateModal({ getState, onRecheck, onOpenUrl }) {
+    showUpdateModal({ getState, onRecheck, onCancelCheck, onOpenUrl }) {
       const render = () => {
         const { checking, result, currentVersion } = getState();
         const notes = (result?.releaseNotes || "").trim();
         let statusHtml = "";
         if (checking) {
           statusHtml = `<div style="display:flex;align-items:center;gap:10px;padding:12px 0;"><span class="spinner indigo"></span><span style="font-weight:600;">${esc(t("minab_update_checking", "Checking GitHub for updates…"))}</span></div>`;
+        } else if (result?.cancelled) {
+          statusHtml = `<div class="scope-box scope-amber">${esc(t("minab_update_cancelled", "Update check cancelled."))}</div>`;
         } else if (result?.failed) {
           statusHtml = `<div class="scope-box scope-amber">${esc(t("minab_update_failed", "Could not connect to GitHub."))}</div>`;
         } else if (result?.updateAvailable) {
@@ -872,7 +876,9 @@
         }
 
         const btns = [
-          `<button class="btn btn-outline" id="upd-close">${esc(t("close", "Close"))}</button>`,
+          checking && onCancelCheck
+            ? `<button class="btn btn-danger-outline" id="upd-cancel">${I.close(13)} <span>${esc(t("cancel", "Cancel"))}</span></button>`
+            : `<button class="btn btn-outline" id="upd-close">${esc(t("close", "Close"))}</button>`,
           !checking ? `<button class="btn btn-outline" id="upd-recheck">${I.refresh(13)} <span>${esc(t("minab_check_update", "Check again"))}</span></button>` : "",
           !checking && result?.updateAvailable && result?.downloadUrl
             ? `<button class="btn btn-primary" id="upd-dl">${I.download(14)} <span>${esc(t("minab_about_download_latest", "Download %1$s", result.latestTag))}</span></button>`
@@ -884,9 +890,12 @@
           bodyHtml: statusHtml,
           buttonsHtml: btns,
           onBind: () => {
-            document.getElementById("upd-close").onclick = closeModal;
+            const cls = document.getElementById("upd-close");
+            if (cls) cls.onclick = closeModal;
+            const cnl = document.getElementById("upd-cancel");
+            if (cnl && onCancelCheck) cnl.onclick = async () => { await onCancelCheck(); render(); };
             const rc = document.getElementById("upd-recheck");
-            if (rc) rc.onclick = async () => { await onRecheck(); if (document.getElementById("upd-close")) render(); };
+            if (rc) rc.onclick = async () => { await onRecheck(); if (document.getElementById("upd-close") || document.getElementById("upd-cancel")) render(); };
             const dl = document.getElementById("upd-dl");
             if (dl) dl.onclick = () => onOpenUrl(result.downloadUrl || result.releaseUrl);
           },

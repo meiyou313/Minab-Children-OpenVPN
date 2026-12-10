@@ -5,8 +5,8 @@ namespace MinabOpenVPN.Core;
 public static class AppConstants
 {
     public const string AppName = "Minab OpenVPN";
-    public const string VersionName = "0.9.8.8-beta";
-    public const int VersionCode = 35;
+    public const string VersionName = "0.9.8.9-beta";
+    public const int VersionCode = 36;
     public const string DefaultCategory = "Uncategorized";
     public const string RepoOwner = "meiyou313";
     public const string RepoName = "Minab-Children-OpenVPN";
@@ -99,6 +99,7 @@ public sealed class VpnProfile
 
     public string DetectedCountryCode { get; set; } = string.Empty;
     public string ResolvedIp { get; set; } = string.Empty;
+    public long ImportedAtMs { get; set; }
 
     [JsonIgnore]
     public bool HasCredentials => !string.IsNullOrEmpty(Username) || !string.IsNullOrEmpty(Password);
@@ -131,7 +132,8 @@ public sealed class VpnProfile
         LastRealTime = LastRealTime,
         LastRealResult = LastRealResult,
         DetectedCountryCode = DetectedCountryCode,
-        ResolvedIp = ResolvedIp
+        ResolvedIp = ResolvedIp,
+        ImportedAtMs = ImportedAtMs
     };
 }
 
@@ -140,6 +142,10 @@ public sealed class CategoryState
     public List<string> Categories { get; set; } = new();
     public List<string> ManualCategories { get; set; } = new();
     public List<string> CustomOrder { get; set; } = new();
+    public Dictionary<string, long> GroupCreatedAtMs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, long> GroupNewConfigAtMs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, long> GroupSeenAtMs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, long> ProfileSeenAtMs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class StaleState
@@ -303,6 +309,7 @@ public sealed class UpdateCheckResult
     public bool Checked { get; set; }
     public bool UpdateAvailable { get; set; }
     public bool Failed { get; set; }
+    public bool Cancelled { get; set; }
     public string LatestTag { get; set; } = string.Empty;
     public string CurrentVersion { get; set; } = AppConstants.VersionName;
     public string DownloadUrl { get; set; } = string.Empty;

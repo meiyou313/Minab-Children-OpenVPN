@@ -304,6 +304,31 @@ public sealed class WebBridge
                 return new { needFallback = false, imported, skipped, failed, importedUuids };
             }
 
+            case "importFilePaths":
+            {
+                var paths = StrList(p, "paths");
+                var group = Str(p, "group");
+                bool autoDetect = Bool(p, "autoDetect", true);
+                var user = Str(p, "username");
+                var pass = Str(p, "password");
+                bool skipIp = Bool(p, "skipIp");
+                var inputs = CollectDroppedInputs(paths);
+                if (inputs.Count == 0)
+                    return new { imported = 0, skipped = 0, failed = 0, importedUuids = Array.Empty<string>() };
+                var (imported, skipped, failed, importedUuids) = await _app.BulkImportAsync(
+                    inputs, group, autoDetect, user, pass, skipIp);
+                return new { imported, skipped, failed, importedUuids };
+            }
+
+            case "takePendingExternalFiles":
+            {
+                var paths = (_hostForm as MainForm)?.TakePendingExternalFiles() ?? Array.Empty<string>();
+                return new { paths };
+            }
+
+            case "registerOvpnAssociation":
+                return new { ok = AppController.RegisterOvpnFileAssociation() };
+
             case "importDroppedFiles":
             {
                 var group = Str(p, "group");
@@ -558,6 +583,8 @@ public sealed class WebBridge
                 var uuids = StrList(p, "uuids");
                 var group = ProfileLogicService.NormaliseCategory(Str(p, "group"));
                 bool move = action == "moveToGroup";
+                bool brandNew = !_app.Categories.Categories.Contains(group, StringComparer.OrdinalIgnoreCase) &&
+                                !_app.Profiles.Any(x => x.Groups.Contains(group, StringComparer.OrdinalIgnoreCase));
                 if (!_app.Categories.Categories.Contains(group, StringComparer.OrdinalIgnoreCase))
                     _app.Categories.Categories.Add(group);
                 if (!group.Equals(AppConstants.DefaultCategory, StringComparison.OrdinalIgnoreCase) &&
@@ -565,6 +592,7 @@ public sealed class WebBridge
                 {
                     _app.Categories.ManualCategories.Add(group);
                 }
+                if (brandNew) _app.StampNewManualGroup(group);
                 foreach (var t in ResolveTargets(uuids))
                 {
                     if (move) ProfileLogicService.SetProfileSingleGroup(t, group);
@@ -588,6 +616,7 @@ public sealed class WebBridge
                         {
                             _app.Categories.Categories.Add(g);
                             _app.Categories.ManualCategories.Add(g);
+                            _app.StampNewManualGroup(g);
                         }
                     }
                     _app.SaveAllProfilesAndMeta();
@@ -600,14 +629,25 @@ public sealed class WebBridge
                 var name = Str(p, "name").Trim();
                 if (!string.IsNullOrEmpty(name))
                 {
+                    bool brandNew = !_app.Categories.Categories.Contains(name, StringComparer.OrdinalIgnoreCase) &&
+                                    !_app.Profiles.Any(x => x.Groups.Contains(name, StringComparer.OrdinalIgnoreCase));
                     if (!_app.Categories.Categories.Contains(name, StringComparer.OrdinalIgnoreCase))
                         _app.Categories.Categories.Add(name);
                     if (!_app.Categories.ManualCategories.Contains(name, StringComparer.OrdinalIgnoreCase))
                         _app.Categories.ManualCategories.Add(name);
+                    if (brandNew) _app.StampNewManualGroup(name);
                     _app.SaveAllProfilesAndMeta();
                 }
                 return new { ok = !string.IsNullOrEmpty(name) };
             }
+
+            case "markGroupSeen":
+                _app.MarkGroupSeen(Str(p, "name"));
+                return new { ok = true };
+
+            case "markProfileSeen":
+                _app.MarkProfileSeen(Str(p, "uuid"));
+                return new { ok = true };
 
             case "renameCategory":
             {
@@ -828,6 +868,8 @@ public sealed class WebBridge
                         active = _app.SplitTunnel.IsActive,
                         mode = _app.SplitTunnel.ActiveMode,
                         appCount = _app.SplitTunnel.ActiveAppCount,
+                        tcpCount = _app.SplitTunnel.RoutedTcpCount,
+                        udpCount = _app.SplitTunnel.RoutedUdpCount,
                         error = _app.SplitTunnel.LastError
                     }
                 };
@@ -835,6 +877,10 @@ public sealed class WebBridge
 
             case "checkUpdates":
                 return await _app.Updater.CheckForUpdatesAsync(Bool(p, "force"));
+
+            case "cancelUpdateCheck":
+                _app.Updater.CancelActiveCheck();
+                return new { cancelled = true };
 
             case "openExternalUrl":
             {

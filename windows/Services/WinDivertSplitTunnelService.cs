@@ -24,9 +24,13 @@ public sealed class WinDivertSplitTunnelService : IDisposable
 
     private const uint WindivertLayerNetwork = 0;
     private const uint WindivertLayerFlow = 2;
+    private const uint WindivertLayerSocket = 3;
 
     private const byte EventFlowEstablished = 1;
     private const byte EventFlowDeleted = 2;
+    private const byte EventSocketBind = 3;
+    private const byte EventSocketConnect = 4;
+    private const byte EventSocketClose = 7;
 
     private const ulong FlagSniff = 0x0001;
     private const ulong FlagRecvOnly = 0x0004;
@@ -112,15 +116,20 @@ public sealed class WinDivertSplitTunnelService : IDisposable
     private readonly object _sync = new();
 
     private CancellationTokenSource? _cts;
+    private IntPtr _socketHandle = InvalidHandle;
     private IntPtr _flowHandle = InvalidHandle;
     private IntPtr _netHandle = InvalidHandle;
     private TcpListener? _tcpProxy;
     private ushort _proxyPort;
 
+    private Thread? _socketThread;
     private Thread? _flowThread;
     private Thread? _netThread;
     private Thread? _acceptThread;
     private Thread? _cleanupThread;
+    private long _routedTcpCount;
+    private long _routedUdpCount;
+    private bool _firewallChecked;
 
     private readonly ConcurrentDictionary<(byte Proto, ushort Port), uint> _flowPids = new();
     private readonly ConcurrentDictionary<uint, string> _pidExeCache = new();
@@ -146,6 +155,8 @@ public sealed class WinDivertSplitTunnelService : IDisposable
     public string ActiveMode => _activeMode;
     public int ActiveAppCount => _activeAppCount;
     public string LastError => _lastError;
+    public long RoutedTcpCount => Interlocked.Read(ref _routedTcpCount);
+    public long RoutedUdpCount => Interlocked.Read(ref _routedUdpCount);
 
     public WinDivertSplitTunnelService(DiagnosticsService diag)
     {
@@ -309,11 +320,16 @@ public sealed class WinDivertSplitTunnelService : IDisposable
                 _pidExeCache.Clear();
                 _tcpNat.Clear();
                 _udpRelays.Clear();
+                Interlocked.Exchange(ref _routedTcpCount, 0);
+                Interlocked.Exchange(ref _routedUdpCount, 0);
+
+                EnsureLocalProxyFirewallRule();
 
                 _tcpProxy = new TcpListener(IPAddress.Any, 0);
                 _tcpProxy.Start(128);
                 _proxyPort = (ushort)((IPEndPoint)_tcpProxy.LocalEndpoint).Port;
 
+                _socketHandle = WinDivertOpen("tcp or udp", WindivertLayerSocket, 101, FlagSniff | FlagRecvOnly);
                 _flowHandle = WinDivertOpen("tcp or udp", WindivertLayerFlow, 100, FlagSniff | FlagRecvOnly);
                 if (_flowHandle == InvalidHandle || _flowHandle == IntPtr.Zero)
                 {
@@ -336,7 +352,9 @@ public sealed class WinDivertSplitTunnelService : IDisposable
                 _cts = new CancellationTokenSource();
                 var token = _cts.Token;
 
-                _flowThread = new Thread(() => RunFlowLoop(token)) { IsBackground = true, Name = "Minab-WD-Flow" };
+                if (_socketHandle != InvalidHandle && _socketHandle != IntPtr.Zero)
+                    _socketThread = new Thread(() => RunFlowOrSocketLoop(_socketHandle, token)) { IsBackground = true, Name = "Minab-WD-Socket" };
+                _flowThread = new Thread(() => RunFlowOrSocketLoop(_flowHandle, token)) { IsBackground = true, Name = "Minab-WD-Flow" };
                 _netThread = new Thread(() => RunNetLoop(token)) { IsBackground = true, Name = "Minab-WD-Net" };
                 _acceptThread = new Thread(() => RunAcceptLoop(token)) { IsBackground = true, Name = "Minab-WD-Accept" };
                 _cleanupThread = new Thread(() => RunCleanupLoop(token)) { IsBackground = true, Name = "Minab-WD-Cleanup" };
@@ -346,6 +364,7 @@ public sealed class WinDivertSplitTunnelService : IDisposable
                 _activeAppCount = selected.Count;
                 _lastError = string.Empty;
 
+                _socketThread?.Start();
                 _flowThread.Start();
                 _netThread.Start();
                 _acceptThread.Start();
@@ -380,6 +399,8 @@ public sealed class WinDivertSplitTunnelService : IDisposable
         _isActive = false;
         _activeMode = "off";
         _activeAppCount = 0;
+        Interlocked.Exchange(ref _routedTcpCount, 0);
+        Interlocked.Exchange(ref _routedUdpCount, 0);
 
         try { _cts?.Cancel(); } catch { }
         try { _tcpProxy?.Stop(); } catch { }
@@ -390,6 +411,12 @@ public sealed class WinDivertSplitTunnelService : IDisposable
             try { WinDivertShutdown(_netHandle, ShutdownBoth); } catch { }
             try { WinDivertClose(_netHandle); } catch { }
             _netHandle = InvalidHandle;
+        }
+        if (_socketHandle != InvalidHandle && _socketHandle != IntPtr.Zero)
+        {
+            try { WinDivertShutdown(_socketHandle, ShutdownBoth); } catch { }
+            try { WinDivertClose(_socketHandle); } catch { }
+            _socketHandle = InvalidHandle;
         }
         if (_flowHandle != InvalidHandle && _flowHandle != IntPtr.Zero)
         {
@@ -408,21 +435,70 @@ public sealed class WinDivertSplitTunnelService : IDisposable
         _cts = null;
     }
 
-    private void RunFlowLoop(CancellationToken ct)
+    private void RunFlowOrSocketLoop(IntPtr handle, CancellationToken ct)
     {
         var pkt = new byte[256];
         var addr = new WINDIVERT_ADDRESS();
-        while (!ct.IsCancellationRequested && _flowHandle != InvalidHandle)
+        while (!ct.IsCancellationRequested && handle != InvalidHandle)
         {
-            if (!WinDivertRecv(_flowHandle, pkt, (uint)pkt.Length, out _, ref addr))
+            if (!WinDivertRecv(handle, pkt, (uint)pkt.Length, out _, ref addr))
                 break;
 
+            if (addr.FlowLocalPort == 0) continue;
             var key = (addr.FlowProtocol, addr.FlowLocalPort);
-            if (addr.Event == EventFlowEstablished)
-                _flowPids[key] = addr.FlowProcessId;
-            else if (addr.Event == EventFlowDeleted)
+            if (addr.Event == EventFlowEstablished ||
+                addr.Event == EventSocketBind ||
+                addr.Event == EventSocketConnect)
+            {
+                if (addr.FlowProcessId > 0)
+                    _flowPids[key] = addr.FlowProcessId;
+            }
+            else if (addr.Event == EventFlowDeleted || addr.Event == EventSocketClose)
+            {
                 _flowPids.TryRemove(key, out _);
+            }
         }
+    }
+
+    private void EnsureLocalProxyFirewallRule()
+    {
+        if (_firewallChecked) return;
+        _firewallChecked = true;
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe)) return;
+            using var chk = Process.Start(new ProcessStartInfo
+            {
+                FileName = "netsh",
+                Arguments = "advfirewall firewall show rule name=\"MinabOpenVPN Per-App Proxy\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            });
+            var outStr = chk?.StandardOutput.ReadToEnd() ?? "";
+            chk?.WaitForExit(1500);
+            if (chk?.ExitCode == 0 && outStr.Contains(exe, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _ = Process.Start(new ProcessStartInfo
+            {
+                FileName = "netsh",
+                Arguments = "advfirewall firewall delete rule name=\"MinabOpenVPN Per-App Proxy\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            })?.WaitForExit(1500);
+
+            _ = Process.Start(new ProcessStartInfo
+            {
+                FileName = "netsh",
+                Arguments = $"advfirewall firewall add rule name=\"MinabOpenVPN Per-App Proxy\" dir=in action=allow program=\"{exe}\" enable=yes profile=any",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            })?.WaitForExit(1500);
+        }
+        catch { }
     }
 
     private unsafe void RunNetLoop(CancellationToken ct)
@@ -486,18 +562,26 @@ public sealed class WinDivertSplitTunnelService : IDisposable
                     continue;
                 }
 
-                if (dstPortHost != _proxyPort && ShouldDivertFlow(ProtoTcp, srcPortHost))
+                bool fastMatch = _tcpNat.TryGetValue(srcPortHost, out var existingNat) &&
+                                 existingNat.OrigDstIpNet == dstIpNet &&
+                                 existingNat.OrigDstPortHost == dstPortHost;
+
+                if (dstPortHost != _proxyPort && (fastMatch || ShouldDivertFlow(ProtoTcp, srcPortHost)))
                 {
-                    _tcpNat[srcPortHost] = new TcpNatEntry
+                    if (!fastMatch)
                     {
-                        OrigDstIpNet = dstIpNet,
-                        OrigDstPortHost = dstPortHost,
-                        ClientIpNet = srcIpNet,
-                        ClientPortHost = srcPortHost,
-                        IfIdx = addr.NetworkIfIdx,
-                        SubIfIdx = addr.NetworkSubIfIdx,
-                        CreatedTick = Environment.TickCount64
-                    };
+                        _tcpNat[srcPortHost] = new TcpNatEntry
+                        {
+                            OrigDstIpNet = dstIpNet,
+                            OrigDstPortHost = dstPortHost,
+                            ClientIpNet = srcIpNet,
+                            ClientPortHost = srcPortHost,
+                            IfIdx = addr.NetworkIfIdx,
+                            SubIfIdx = addr.NetworkSubIfIdx,
+                            CreatedTick = Environment.TickCount64
+                        };
+                        Interlocked.Increment(ref _routedTcpCount);
+                    }
 
                     // Reflect to local proxy (streamdump pattern): swap src <-> dst, set dstPort=_proxyPort, Outbound=false
                     MemoryMarshal.Write(packet.AsSpan(12, 4), in dstIpNet);
@@ -519,11 +603,14 @@ public sealed class WinDivertSplitTunnelService : IDisposable
                 bool isDns = dstPortHost == 53;
                 bool skipSpecial = dstIpNet == _vpnServerIpNet ||
                                    (!isDns && IsPrivateOrSpecialIpv4(IPToHostOrder(dstIpNet)));
-                if (!skipSpecial && ShouldDivertFlow(ProtoUdp, srcPortHost))
+                bool divertUdp = !skipSpecial && (ShouldDivertFlow(ProtoUdp, srcPortHost) ||
+                                 (isDns && _includeMode && _routeDns && IsSystemDnsClientFlow(srcPortHost)));
+                if (divertUdp)
                 {
                     int udpLen = (int)len - (ihl + 8);
                     if (udpLen >= 0)
                     {
+                        Interlocked.Increment(ref _routedUdpCount);
                         ForwardUdpDatagram(
                             srcIpNet, srcPortHost, dstIpNet, dstPortHost,
                             addr.NetworkIfIdx, addr.NetworkSubIfIdx,
@@ -555,6 +642,17 @@ public sealed class WinDivertSplitTunnelService : IDisposable
 
         var exe = GetProcessExePath(pid);
         return MatchesSelectedApp(exe, _selectedApps);
+    }
+
+    private bool IsSystemDnsClientFlow(ushort localPortHost)
+    {
+        if (!_isActive || _selectedApps.Count == 0) return false;
+        uint pid = ResolveProcessId(ProtoUdp, localPortHost);
+        if (pid == 0 || pid == 4 || pid == _selfPid || (_openVpnPid > 0 && pid == _openVpnPid))
+            return false;
+        var exe = GetProcessExePath(pid);
+        return !string.IsNullOrEmpty(exe) &&
+               Path.GetFileName(exe).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     private uint ResolveProcessId(byte proto, ushort localPortHost)

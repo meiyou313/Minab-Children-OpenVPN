@@ -11,8 +11,10 @@
 package de.blinkt.openvpn.activities
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -45,6 +47,7 @@ import de.blinkt.openvpn.minab.CategoryStore
 import de.blinkt.openvpn.minab.ImportSummaryStore
 import de.blinkt.openvpn.minab.MinabBackup
 import de.blinkt.openvpn.minab.MinabDialogs
+import de.blinkt.openvpn.minab.MinabNewBadgeStore
 import de.blinkt.openvpn.minab.MinabProfileBus
 import de.blinkt.openvpn.minab.MinabServerCountry
 import de.blinkt.openvpn.minab.SharedCredentials
@@ -134,10 +137,10 @@ class BulkImportActivity : BaseActivity() {
         fetchButton = findViewById(R.id.minab_bulk_fetch_url)
         restoreButton = findViewById(R.id.minab_bulk_restore)
 
-        doneButton.setOnClickListener { finish() }
-        footerBackButton.setOnClickListener { finish() }
+        doneButton.setOnClickListener { navigateBackToHome() }
+        footerBackButton.setOnClickListener { navigateBackToHome() }
         val homeFab = findViewById<View>(R.id.minab_bulk_home_fab)
-        homeFab?.setOnClickListener { finish() }
+        homeFab?.setOnClickListener { navigateBackToHome() }
         skipGeoIpButton.setOnClickListener {
             geoCancelled.set(true)
             skipGeoIpButton.isEnabled = false
@@ -192,10 +195,109 @@ class BulkImportActivity : BaseActivity() {
         restoreButton.setOnClickListener {
             pickRestore.launch(arrayOf("application/zip", "*/*"))
         }
+
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun navigateBackToHome() {
+        if (isTaskRoot) {
+            startActivity(
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+            )
+        }
+        finish()
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val action = incoming.action ?: return
+        if (action != Intent.ACTION_VIEW &&
+            action != Intent.ACTION_SEND &&
+            action != Intent.ACTION_SEND_MULTIPLE
+        ) {
+            return
+        }
+
+        val rawUris = linkedSetOf<Uri>()
+        incoming.data?.let { rawUris.add(it) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let { rawUris.add(it) }
+            incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let { rawUris.addAll(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            (incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { rawUris.add(it) }
+            @Suppress("DEPRECATION")
+            (incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))?.let { rawUris.addAll(it) }
+        }
+
+        val clip = incoming.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { rawUris.add(it) }
+            }
+        }
+        if (rawUris.isEmpty()) return
+
+        // Clear action so configuration changes don't re-trigger the same import
+        incoming.action = null
+
+        val candidates = rawUris.toList()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val valid = candidates.filter { isSupportedExternalUri(it) }
+            withContext(Dispatchers.Main) {
+                if (valid.isEmpty()) {
+                    Toast.makeText(
+                        this@BulkImportActivity,
+                        R.string.minab_no_files_picked,
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    onFilesPicked(valid)
+                }
+            }
+        }
+    }
+
+    private fun isSupportedExternalUri(uri: Uri): Boolean {
+        val name = (displayName(uri) ?: uri.lastPathSegment ?: "").lowercase()
+        if (name.endsWith(".ovpn") || name.endsWith(".conf") || name.endsWith(".zip")) {
+            return true
+        }
+        return try {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(4096)
+                val n = stream.read(buf)
+                if (n <= 0) return false
+                if (n >= 4 && buf[0] == 'P'.code.toByte() && buf[1] == 'K'.code.toByte() &&
+                    buf[2] == 3.toByte() && buf[3] == 4.toByte()
+                ) {
+                    return true
+                }
+                val head = String(buf, 0, n, Charsets.UTF_8).lowercase()
+                head.contains("remote ") ||
+                    head.contains("\nclient") ||
+                    head.startsWith("client") ||
+                    head.contains("dev tun") ||
+                    head.contains("<ca>") ||
+                    head.contains("proto ") ||
+                    head.contains("auth-user-pass")
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun onSupportNavigateUp(): Boolean {
-        finish()
+        navigateBackToHome()
         return true
     }
 
@@ -550,6 +652,12 @@ class BulkImportActivity : BaseActivity() {
             }
 
             if (result.importedProfiles.isNotEmpty()) {
+                for (p in result.importedProfiles) {
+                    MinabNewBadgeStore.markProfileImported(this@BulkImportActivity, p.getUUIDString())
+                    for (g in p.getAllGroups()) {
+                        MinabNewBadgeStore.markGroupReceivedConfig(this@BulkImportActivity, g)
+                    }
+                }
                 val uuids = result.importedProfiles.map { it.getUUIDString() }.toSet()
                 lastImportedUuids = uuids
                 MinabProfileBus.setLastImportedUuids(this@BulkImportActivity, uuids)
@@ -584,6 +692,7 @@ class BulkImportActivity : BaseActivity() {
                             try {
                                 profile.setCategory(category)
                                 CategoryStore.addCategory(this@BulkImportActivity, category)
+                                MinabNewBadgeStore.markGroupReceivedConfig(this@BulkImportActivity, category)
                                 ProfileManager.saveProfile(this@BulkImportActivity, profile)
                             } catch (_: Exception) {
                             }
@@ -743,7 +852,7 @@ class BulkImportActivity : BaseActivity() {
             .setView(root)
             .setPositiveButton(R.string.minab_bulk_back_home) { d, _ ->
                 d.dismiss()
-                finish()
+                navigateBackToHome()
             }
             .setNegativeButton(R.string.minab_import_more) { d, _ ->
                 d.dismiss()

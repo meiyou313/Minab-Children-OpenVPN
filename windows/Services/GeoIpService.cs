@@ -15,9 +15,9 @@ public sealed class GeoIpService
         _storage = storage;
         _http = new HttpClient
         {
-            Timeout = TimeSpan.FromMilliseconds(2800)
+            Timeout = TimeSpan.FromMilliseconds(5000)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN/0.9.8.3");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN/0.9.8.9");
     }
 
     public async Task<PublicIpInfo?> CheckPublicIpAsync(CancellationToken ct = default)
@@ -97,48 +97,73 @@ public sealed class GeoIpService
             if (!string.IsNullOrEmpty(cached)) return cached;
         }
 
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var code = await QueryAllProvidersOnceAsync(ip, ct);
+            if (!string.IsNullOrEmpty(code))
+            {
+                _storage.PutCachedCountryCode(ip, code);
+                return code;
+            }
+            if (attempt == 0)
+            {
+                try { await Task.Delay(250, ct); }
+                catch (OperationCanceledException) { throw; }
+            }
+        }
+        return null;
+    }
+
+    private async Task<string?> QueryAllProvidersOnceAsync(string ip, CancellationToken ct)
+    {
+        var esc = Uri.EscapeDataString(ip);
+
+        // 1. geojs.io
+        var code = await TryJsonCodeAsync($"https://get.geojs.io/v1/ip/geo/{esc}.json", "country_code", ct);
+        if (!string.IsNullOrEmpty(code)) return code;
+
+        // 2. ipwho.is
+        code = await TryJsonCodeAsync($"https://ipwho.is/{esc}", "country_code", ct);
+        if (!string.IsNullOrEmpty(code)) return code;
+
+        // 3. ip-api.com
+        code = await TryJsonCodeAsync($"http://ip-api.com/json/{esc}?fields=status,countryCode", "countryCode", ct);
+        if (!string.IsNullOrEmpty(code)) return code;
+
+        // 4. ipinfo.io plain country code
         try
         {
-            using var resp = await _http.GetAsync($"https://get.geojs.io/v1/ip/geo/{Uri.EscapeDataString(ip)}.json", ct);
+            using var resp = await _http.GetAsync($"https://ipinfo.io/{esc}/country", ct);
             if (resp.IsSuccessStatusCode)
             {
-                var body = await resp.Content.ReadAsStringAsync(ct);
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("country_code", out var ccEl))
-                {
-                    var code = (ccEl.GetString() ?? "").Trim().ToLowerInvariant();
-                    if (CountryCodes.IsKnownCode(code) || code.Length == 2)
-                    {
-                        _storage.PutCachedCountryCode(ip, code);
-                        return code;
-                    }
-                }
+                var raw = (await resp.Content.ReadAsStringAsync(ct)).Trim().ToLowerInvariant();
+                if (raw.Length == 2 && (CountryCodes.IsKnownCode(raw) || raw.All(char.IsLetter)))
+                    return raw;
             }
         }
         catch (OperationCanceledException) { throw; }
         catch { }
 
+        return null;
+    }
+
+    private async Task<string?> TryJsonCodeAsync(string url, string propName, CancellationToken ct)
+    {
         try
         {
-            using var resp = await _http.GetAsync($"https://ipwho.is/{Uri.EscapeDataString(ip)}", ct);
-            if (resp.IsSuccessStatusCode)
+            using var resp = await _http.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty(propName, out var ccEl))
             {
-                var body = await resp.Content.ReadAsStringAsync(ct);
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("country_code", out var ccEl))
-                {
-                    var code = (ccEl.GetString() ?? "").Trim().ToLowerInvariant();
-                    if (code.Length == 2)
-                    {
-                        _storage.PutCachedCountryCode(ip, code);
-                        return code;
-                    }
-                }
+                var code = (ccEl.GetString() ?? "").Trim().ToLowerInvariant();
+                if (code.Length == 2 && (CountryCodes.IsKnownCode(code) || code.All(char.IsLetter)))
+                    return code;
             }
         }
         catch (OperationCanceledException) { throw; }
         catch { }
-
         return null;
     }
 
@@ -151,7 +176,7 @@ public sealed class GeoIpService
         if (profiles.Count == 0) return 0;
         int updated = 0;
         int done = 0;
-        using var sem = new SemaphoreSlim(8);
+        using var sem = new SemaphoreSlim(4);
         int consecutiveNetFailures = 0;
 
         var tasks = profiles.Select(async p =>
@@ -168,7 +193,7 @@ public sealed class GeoIpService
                 }
 
                 string? code = null;
-                if (!string.IsNullOrEmpty(ip) && Volatile.Read(ref consecutiveNetFailures) < 6)
+                if (!string.IsNullOrEmpty(ip) && Volatile.Read(ref consecutiveNetFailures) < 10)
                 {
                     code = await LookupCountryCodeForIpAsync(ip, forceRefresh, ct);
                     if (string.IsNullOrEmpty(code))

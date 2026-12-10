@@ -36,6 +36,7 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
     private TextView mFeaturesBody;
     private ImageView mFeaturesChevron;
     private String mInstalledVersion = "";
+    private MinabUpdateChecker.CheckHandle mActiveCheckHandle;
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container,
@@ -95,7 +96,10 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
             });
 
             if (mCheckButton != null) {
-                mCheckButton.setOnClickListener(view -> runManualUpdateCheck());
+                mCheckButton.setOnClickListener(view -> {
+                    if (mActiveCheckHandle != null) cancelManualUpdateCheck();
+                    else runManualUpdateCheck();
+                });
             }
 
             Button githubBtn = v.findViewById(R.id.minab_about_github_btn);
@@ -114,22 +118,54 @@ public class AboutFragment extends Fragment implements View.OnClickListener {
         return v;
     }
 
+    private void cancelManualUpdateCheck() {
+        if (mActiveCheckHandle != null) {
+            mActiveCheckHandle.cancel();
+            mActiveCheckHandle = null;
+        }
+        if (mCheckButton != null) {
+            mCheckButton.setText(R.string.minab_check_update);
+        }
+        if (mProgressRow != null) mProgressRow.setVisibility(View.GONE);
+        if (mUpdateStatus != null) {
+            mUpdateStatus.setText(getString(R.string.cancel));
+            mUpdateStatus.setTextColor(ContextCompat.getColor(requireContext(), R.color.minab_text_secondary));
+            mUpdateStatus.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void runManualUpdateCheck() {
         if (!isAdded()) return;
-        if (mCheckButton != null) mCheckButton.setEnabled(false);
+        if (mCheckButton != null) {
+            mCheckButton.setEnabled(true);
+            mCheckButton.setText(R.string.cancel);
+        }
         if (mProgressRow != null) mProgressRow.setVisibility(View.VISIBLE);
         if (mUpdateStatus != null) mUpdateStatus.setVisibility(View.GONE);
         if (mUpdateNotesBox != null) mUpdateNotesBox.setVisibility(View.GONE);
         if (mDownloadButton != null) mDownloadButton.setVisibility(View.GONE);
         if (mAssetsButton != null) mAssetsButton.setVisibility(View.GONE);
 
-        MinabUpdateChecker.check(requireActivity(), true, (latestTag, available) -> {
+        mActiveCheckHandle = MinabUpdateChecker.checkCancellable(requireActivity(), true, (latestTag, available) -> {
+            mActiveCheckHandle = null;
             if (!isAdded()) return;
-            if (mCheckButton != null) mCheckButton.setEnabled(true);
+            if (mCheckButton != null) {
+                mCheckButton.setEnabled(true);
+                mCheckButton.setText(R.string.minab_check_update);
+            }
             if (mProgressRow != null) mProgressRow.setVisibility(View.GONE);
             renderUpdateState(latestTag, available, true);
             MinabProfileBus.INSTANCE.notifyChanged();
         });
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (mActiveCheckHandle != null) {
+            mActiveCheckHandle.cancel();
+            mActiveCheckHandle = null;
+        }
+        super.onDestroyView();
     }
 
     private void renderUpdateState(String latestTag, boolean available, boolean manual) {

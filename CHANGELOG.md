@@ -1,5 +1,12 @@
 # Minab Changelog
 
+## v0.9.8.9
+- Fixed Windows titlebar and taskbar icon, and modernized the System Tray menu for Light and Dark themes
+- Added window-wide drag-and-drop and direct `.ovpn` file opening on Windows, and routed file-manager/messenger `.ovpn` opens to Minab's importer with credentials support on Android
+- Added pulsing blue dots for newly imported configs/groups and `NEW` badges for new groups across Android and Windows
+- Repaired Windows Per-App split tunnel routing and DNS handling, and redesigned its settings UI with clear mode guides
+- Improved background country auto-grouping on import and added a Cancel button to update checks
+
 ## v0.9.8.8
 - Added Per-App VPN split tunneling on Windows (include or bypass selected .exe apps)
 - Upgraded Windows System Tray Connect menu with hover submenus for Best, Last, Favorites, Fastest, and Groups

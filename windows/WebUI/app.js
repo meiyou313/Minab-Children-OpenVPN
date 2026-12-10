@@ -226,7 +226,7 @@
       { key: "__all__", label: `${T("minab_all_tab", "All")} (${list.length})` },
       { key: "__active__", label: `${T("minab_active_tab", "Active")} (${actCnt})` },
       { key: "__inactive__", label: `${T("minab_inactive_tab", "Inactive")} (${inactCnt})` },
-      ...cats.map((c) => ({ key: c.name, label: `${c.name} (${c.count})`, flag: c.flag })),
+      ...cats.map((c) => ({ key: c.name, label: `${c.name} (${c.count})`, flag: c.flag, isNewGroup: !!c.isNewGroup, hasNewConfigs: !!c.hasNewConfigs })),
     ];
 
     const wrap = appState?.settings?.wrapGroupChips === true;
@@ -239,9 +239,11 @@
               .map(
                 (c) => `
               <button class="chip ${currentKey === c.key ? "selected" : ""}" data-${targetPrefix}-cat="${E(c.key)}">
+                ${c.hasNewConfigs ? `<span class="new-dot" title="New configs"></span>` : ""}
                 ${c.icon ? `<span style="color:#F59E0B;display:inline-flex;">${c.icon}</span>` : ""}
                 ${c.flag ? `<img class="chip-flag" src="assets/flags/${E(c.flag)}.svg" onerror="this.src='assets/flags/globe.svg'" />` : ""}
                 <span>${E(c.label)}</span>
+                ${c.isNewGroup ? `<span class="new-group-badge">NEW</span>` : ""}
               </button>`
               )
               .join("")}
@@ -412,7 +414,10 @@
           <img class="row-flag" src="assets/flags/${E(p.flag || "globe")}.svg" onerror="this.src='assets/flags/globe.svg'" />
           ${showSpinner ? `<span class="spinner"></span>` : ""}
           <div class="row-main">
-            <div class="row-name">${E(p.name)}</div>
+            <div class="row-name" style="display:flex;align-items:center;gap:6px;">
+              ${p.isNew ? `<span class="new-dot" title="New"></span>` : ""}
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;">${E(p.name)}</span>
+            </div>
             <div class="row-sub-line">
               <span class="row-groups">[${E((p.groups || []).join(" · "))}]</span>
               ${showBadges ? `
@@ -664,7 +669,17 @@
     if (sClr) sClr.onclick = () => { homeSearch = ""; renderHome(); };
 
     el.querySelectorAll("[data-home-cat]").forEach((b) => {
-      b.onclick = () => { homeCat = b.getAttribute("data-home-cat"); renderHome(); };
+      b.onclick = () => {
+        const name = b.getAttribute("data-home-cat");
+        homeCat = name;
+        const catObj = (appState?.categories || []).find((c) => c.name === name);
+        if (catObj && (catObj.isNewGroup || catObj.hasNewConfigs)) {
+          catObj.isNewGroup = false;
+          catObj.hasNewConfigs = false;
+          B.call("markGroupSeen", { name }).catch(() => {});
+        }
+        renderHome();
+      };
     });
     document.getElementById("home-manage-cats").onclick = () => D.showManageCategories(appState, () => reloadState().then(() => D.showManageCategories(appState, reloadState)));
     const empBtn = document.getElementById("empty-add-btn");
@@ -795,7 +810,18 @@
     if (cClr) cClr.onclick = () => { configsSearch = ""; renderConfigs(); };
 
     el.querySelectorAll("[data-cfg-cat]").forEach((b) => {
-      b.onclick = () => { configsCat = b.getAttribute("data-cfg-cat"); selectedUuids.clear(); renderConfigs(); };
+      b.onclick = () => {
+        const name = b.getAttribute("data-cfg-cat");
+        configsCat = name;
+        selectedUuids.clear();
+        const catObj = (appState?.categories || []).find((c) => c.name === name);
+        if (catObj && (catObj.isNewGroup || catObj.hasNewConfigs)) {
+          catObj.isNewGroup = false;
+          catObj.hasNewConfigs = false;
+          B.call("markGroupSeen", { name }).catch(() => {});
+        }
+        renderConfigs();
+      };
     });
     document.getElementById("cfg-manage-cats").onclick = () => D.showManageCategories(appState, () => reloadState().then(() => D.showManageCategories(appState, reloadState)));
     const empBtn = document.getElementById("empty-add-btn");
@@ -838,7 +864,10 @@
     container.querySelectorAll("[data-edit-uuid]").forEach((btn) => {
       btn.onclick = (e) => {
         e.stopPropagation();
-        openEditConfigOverlay(btn.getAttribute("data-edit-uuid"));
+        const uuid = btn.getAttribute("data-edit-uuid");
+        const prof = appState.profiles.find((p) => p.uuid === uuid);
+        if (prof?.isNew) { prof.isNew = false; B.call("markProfileSeen", { uuid }).catch(() => {}); }
+        openEditConfigOverlay(uuid);
       };
     });
     container.querySelectorAll("[data-row-uuid]").forEach((row) => {
@@ -846,6 +875,11 @@
         const uuid = row.getAttribute("data-row-uuid");
         const prof = appState.profiles.find((p) => p.uuid === uuid);
         if (!prof) return;
+        if (prof.isNew) {
+          prof.isNew = false;
+          B.call("markProfileSeen", { uuid }).catch(() => {});
+          row.querySelector(".new-dot")?.remove();
+        }
         if (isConfigs) openSingleActionMenu(prof, currentCat);
         else {
           if (appState.testRunning) return MinabToast(T("minab_connect_locked_toast", "Test in progress"));
@@ -1204,47 +1238,94 @@
 
         <div class="card">
           <div class="settings-card-title">${E(T("minab_settings_cat_connection", "Connection & Smart VPN"))}</div>
-          <div class="perapp-box">
-            <div class="setting-title" style="margin-bottom:4px;">${E(T("win_perapp_title", "Per-App VPN (Select .exe apps)"))}</div>
-            <div class="setting-sub" style="margin-bottom:8px;">${E(T("win_perapp_sub", "Route only selected apps through VPN, or exclude specific apps (WinDivert driver)"))}</div>
-            <div class="seg-group" id="perapp-mode-seg" style="margin-bottom:8px;">
-              ${[
-                ["off", T("minab_disabled", "Off (All apps)")],
-                ["include", T("win_perapp_include", "Only selected")],
-                ["exclude", T("win_perapp_exclude", "Bypass selected")],
-              ].map(([m, lbl]) => `<button class="seg-btn ${(s.perAppMode || "off") === m ? "active" : ""}" data-perapp-mode="${m}">${E(lbl)}</button>`).join("")}
-            </div>
-            ${(s.perAppMode || "off") !== "off" ? `
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-outline" id="perapp-add-exe" style="flex:1;min-width:120px;font-size:12px;">+ ${E(T("win_perapp_browse", "Browse .exe"))}</button>
-                <button class="btn btn-outline" id="perapp-pick-running" style="flex:1;min-width:130px;font-size:12px;">${E(T("win_perapp_running", "Running apps"))}</button>
-              </div>
-              <div class="perapp-app-list">
-                ${(s.perAppPaths || []).length === 0
-                  ? `<div class="setting-sub" style="padding:6px 2px;">${E(T("win_perapp_empty", "No .exe apps added yet."))}</div>`
-                  : (s.perAppPaths || []).map((p, i) => {
-                      const base = p.split(/[\\/]/).pop() || p;
-                      return `
-                        <div class="perapp-app-row">
-                          <div class="perapp-app-meta">
-                            <div class="perapp-app-name">${E(base)}</div>
-                            <div class="perapp-app-path">${E(p)}</div>
-                          </div>
-                          <button class="chip-btn" data-perapp-rm="${i}" title="Remove">×</button>
-                        </div>`;
-                    }).join("")}
-              </div>
-              ${(s.perAppMode || "off") === "include" ? `
-                <div class="setting-row" data-bool="perAppRouteDns" style="border-bottom:none;padding:8px 0 2px;margin-top:4px;">
-                  <div class="setting-info">
-                    <div class="setting-title" style="font-size:12px;">${E(T("win_perapp_route_dns", "Route app DNS through VPN"))}</div>
-                    <div class="setting-sub">${E(T("win_perapp_route_dns_sub", "Sends selected apps' direct UDP DNS queries via tunnel DNS"))}</div>
+          ${(() => {
+            const mode = s.perAppMode || "off";
+            const paths = s.perAppPaths || [];
+            const st = appState.connection?.splitTunnel || {};
+            const isConn = appState.connection?.state === "connected";
+            let statusCls = "";
+            let statusLabel = T("win_perapp_status_all", "All traffic");
+            if (mode !== "off") {
+              if (st.active && isConn) {
+                statusCls = "live";
+                const pkts = (st.tcpCount || 0) + (st.udpCount || 0);
+                statusLabel = pkts > 0
+                  ? `Active · ${paths.length} app(s) · ${pkts} flows`
+                  : `Active · ${paths.length} app(s)`;
+              } else {
+                statusCls = "ready";
+                statusLabel = paths.length > 0
+                  ? (isConn ? "Reconnect to apply" : `Ready · ${paths.length} app(s)`)
+                  : "Pick .exe apps";
+              }
+            }
+            const explainer = mode === "include"
+              ? (paths.length > 0
+                ? T("win_perapp_explain_include_on", `Only the ${paths.length} app(s) listed below use VPN. All other Windows apps connect directly.`)
+                : T("win_perapp_explain_include_empty", "Add at least one .exe below — ONLY those apps will use VPN."))
+              : mode === "exclude"
+              ? (paths.length > 0
+                ? T("win_perapp_explain_exclude_on", `All Windows apps use VPN EXCEPT the ${paths.length} app(s) listed below (they connect directly).`)
+                : T("win_perapp_explain_exclude_empty", "Add .exe apps below that should skip VPN and connect directly."))
+              : T("win_perapp_explain_off", "Normal VPN mode: every app on Windows routes through the VPN tunnel when connected.");
+            return `
+              <div class="perapp-card">
+                <div class="perapp-head">
+                  <div class="perapp-title-wrap">
+                    <span class="setting-title" style="margin:0;">${E(T("win_perapp_title", "Per-App VPN (.exe split tunnel)"))}</span>
+                    <button type="button" class="perapp-help-btn" id="perapp-help-btn" title="${E(T("win_perapp_help_title", "How Per-App VPN works"))}">${I.info(13)}</button>
                   </div>
-                  ${sw(s.perAppRouteDns !== false)}
-                </div>` : ""}
-              ${appState.connection?.splitTunnel?.error ? `<div class="banner banner-admin" style="margin-top:6px;margin-bottom:0;font-size:11.5px;">${E(appState.connection.splitTunnel.error)}</div>` : ""}
-            ` : ""}
-          </div>
+                  <span class="perapp-status-pill ${statusCls}">${E(statusLabel)}</span>
+                </div>
+                <div class="perapp-mode-grid" id="perapp-mode-seg">
+                  ${[
+                    ["off", T("win_perapp_mode_off", "All apps"), T("win_perapp_mode_off_sub", "Entire PC uses VPN")],
+                    ["include", T("win_perapp_include", "Only selected"), T("win_perapp_include_sub", "VPN for listed .exe only")],
+                    ["exclude", T("win_perapp_exclude", "Bypass selected"), T("win_perapp_exclude_sub", "Skip VPN for listed .exe")],
+                  ].map(([m, lbl, sub]) => `
+                    <button type="button" class="perapp-mode-btn ${mode === m ? "active" : ""}" data-perapp-mode="${m}">
+                      <div class="perapp-mode-top">
+                        <span class="perapp-mode-name">${E(lbl)}</span>
+                        ${mode === m ? `<span class="perapp-mode-check">✓</span>` : ""}
+                      </div>
+                      <span class="perapp-mode-desc">${E(sub)}</span>
+                    </button>`).join("")}
+                </div>
+                <div class="perapp-explainer">${E(explainer)}</div>
+                ${mode !== "off" ? `
+                  <div class="perapp-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="perapp-add-exe" style="flex:1;min-width:118px;">+ ${E(T("win_perapp_browse", "Browse .exe"))}</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="perapp-pick-running" style="flex:1;min-width:125px;">${E(T("win_perapp_running", "Running apps"))}</button>
+                    ${paths.length > 0 ? `<button type="button" class="btn btn-danger-outline btn-sm" id="perapp-clear-all" title="Clear list">${I.trash(13)}</button>` : ""}
+                  </div>
+                  <div class="perapp-app-list">
+                    ${paths.length === 0
+                      ? `<div class="setting-sub" style="padding:8px 4px;text-align:center;">${E(T("win_perapp_empty", "No .exe apps added yet. Browse or pick from running apps."))}</div>`
+                      : paths.map((p, i) => {
+                          const base = p.split(/[\\/]/).pop() || p;
+                          return `
+                            <div class="perapp-app-row">
+                              <span class="perapp-app-badge">${E((base[0] || "A").toUpperCase())}</span>
+                              <div class="perapp-app-meta">
+                                <div class="perapp-app-name">${E(base)}</div>
+                                <div class="perapp-app-path">${E(p)}</div>
+                              </div>
+                              <button type="button" class="chip-btn" data-perapp-rm="${i}" title="Remove">×</button>
+                            </div>`;
+                        }).join("")}
+                  </div>
+                  ${mode === "include" ? `
+                    <div class="setting-row" data-bool="perAppRouteDns" style="border-bottom:none;padding:9px 0 2px;margin-top:6px;">
+                      <div class="setting-info">
+                        <div class="setting-title" style="font-size:12px;">${E(T("win_perapp_route_dns", "Route app DNS through VPN"))}</div>
+                        <div class="setting-sub">${E(T("win_perapp_route_dns_sub", "Prevents ISP DNS blocking for selected apps"))}</div>
+                      </div>
+                      ${sw(s.perAppRouteDns !== false)}
+                    </div>` : ""}
+                  ${st.error ? `<div class="banner banner-admin" style="margin-top:8px;margin-bottom:0;font-size:11.5px;">${E(st.error)}</div>` : ""}
+                ` : ""}
+              </div>`;
+          })()}
           <div class="setting-row" id="set-bypass-row">
             <div class="setting-info"><div class="setting-title">${E(T("win_route_bypass_title", "Route Bypass (Split Tunneling)"))}</div><div class="setting-sub">${(s.bypassRoutes || []).length} rule(s)</div></div>
             <span>›</span>
@@ -1258,6 +1339,7 @@
           <div class="setting-row" data-bool="minimizeToTray"><div class="setting-info"><div class="setting-title">${E(T("win_minimize_to_tray", "Minimize to System Tray"))}</div><div class="setting-sub">${E(T("win_minimize_to_tray_summary", "Keep VPN running quietly in the taskbar tray when closed"))}</div></div>${sw(s.minimizeToTray)}</div>
           <div class="setting-row" data-bool="floatingWidgetEnabled"><div class="setting-info"><div class="setting-title">${E(T("win_floating_widget", "Floating Desktop Widget"))}</div><div class="setting-sub">${E(T("win_floating_widget_summary", "Show compact always-on-top mini orb & live speed card"))}</div></div>${sw(s.floatingWidgetEnabled)}</div>
           <div class="setting-row" id="set-shortcut-row"><div class="setting-info"><div class="setting-title">${E(T("win_create_shortcut", "Create Desktop Shortcut"))}</div><div class="setting-sub">${E(T("win_create_shortcut_summary", "Pin Minab OpenVPN launcher icon on your Desktop"))}</div></div><span style="color:var(--indigo);">${I.pin(15)}</span></div>
+          <div class="setting-row" id="set-assoc-row"><div class="setting-info"><div class="setting-title">${E(T("win_assoc_ovpn", "Open .ovpn files with Minab OpenVPN"))}</div><div class="setting-sub">${E(T("win_assoc_ovpn_summary", "Double-click .ovpn configs in Explorer to import directly"))}</div></div><span style="color:var(--indigo);">${I.file(15)}</span></div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:12px;">
@@ -1293,6 +1375,29 @@
         renderSettings();
       };
     });
+    document.getElementById("perapp-help-btn")?.addEventListener("click", () => {
+      D.openModal({
+        title: T("win_perapp_help_title", "How Per-App VPN works"),
+        bodyHtml: `
+          <div style="display:flex;flex-direction:column;gap:9px;font-size:12.5px;line-height:1.55;">
+            <div class="perapp-app-row" style="align-items:flex-start;flex-direction:column;gap:3px;">
+              <strong>${E(T("win_perapp_mode_off", "All apps"))}</strong>
+              <span style="color:var(--text-secondary);">${E(T("win_perapp_help_off", "Every program on Windows uses the VPN connection normally."))}</span>
+            </div>
+            <div class="perapp-app-row" style="align-items:flex-start;flex-direction:column;gap:3px;">
+              <strong style="color:var(--indigo);">${E(T("win_perapp_include", "Only selected"))}</strong>
+              <span style="color:var(--text-secondary);">${E(T("win_perapp_help_include", "Only the .exe programs in your list go through the VPN tunnel. Everything else uses your direct internet. Note: Reconnect VPN if switching into/out of this mode."))}</span>
+            </div>
+            <div class="perapp-app-row" style="align-items:flex-start;flex-direction:column;gap:3px;">
+              <strong style="color:var(--busy);">${E(T("win_perapp_exclude", "Bypass selected"))}</strong>
+              <span style="color:var(--text-secondary);">${E(T("win_perapp_help_exclude", "Every program uses VPN EXCEPT the .exe programs in your list, which connect directly without VPN."))}</span>
+            </div>
+          </div>
+        `,
+        buttonsHtml: `<button class="btn btn-primary" id="dlg-c">${E(T("close", "Got it"))}</button>`,
+        onBind: () => { document.getElementById("dlg-c").onclick = D.closeModal; },
+      });
+    });
     el.querySelectorAll("[data-perapp-mode]").forEach((b) => {
       b.onclick = async () => {
         const nextMode = b.getAttribute("data-perapp-mode") || "off";
@@ -1310,49 +1415,82 @@
         renderSettings();
       };
     }
+    const clearAllBtn = document.getElementById("perapp-clear-all");
+    if (clearAllBtn) {
+      clearAllBtn.onclick = async () => {
+        await saveSettingsPatch({ perAppPaths: [] });
+        renderSettings();
+      };
+    }
     const pickRunBtn = document.getElementById("perapp-pick-running");
     if (pickRunBtn) {
       pickRunBtn.onclick = async () => {
         const data = await B.call("listRunningApps");
         const apps = data?.apps || [];
         let q = "";
+        const pendingAdd = new Set();
+        const existingSet = new Set((appState.settings.perAppPaths || []).map((x) => x.toLowerCase()));
         D.openModal({
           title: T("win_perapp_running", "Running apps"),
           bodyHtml: `
             <input class="input" id="runapp-search" placeholder="${E(T("minab_search_hint", "Search…"))}" style="margin-bottom:8px;" />
             <div class="perapp-app-list" id="runapp-list" style="max-height:300px;"></div>
           `,
-          buttonsHtml: `<button class="btn btn-outline" id="dlg-c">${E(T("close", "Close"))}</button>`,
+          buttonsHtml: `
+            <button class="btn btn-outline" id="dlg-c">${E(T("cancel", "Cancel"))}</button>
+            <button class="btn btn-primary" id="dlg-add-run">${E(T("minab_add_selected", "Add selected"))} (0)</button>
+          `,
           onBind: () => {
             document.getElementById("dlg-c").onclick = D.closeModal;
-            const curSet = new Set((appState.settings.perAppPaths || []).map((x) => x.toLowerCase()));
+            const addBtn = document.getElementById("dlg-add-run");
+            const updateBtnLabel = () => {
+              if (addBtn) {
+                addBtn.textContent = `${T("minab_add_selected", "Add selected")} (${pendingAdd.size})`;
+                addBtn.disabled = pendingAdd.size === 0;
+              }
+            };
+            updateBtnLabel();
             const renderList = () => {
               const box = document.getElementById("runapp-list");
               const ql = q.toLowerCase();
               const filtered = apps.filter((a) => !ql || a.name.toLowerCase().includes(ql) || (a.title || "").toLowerCase().includes(ql) || a.path.toLowerCase().includes(ql));
               box.innerHTML = filtered.length === 0
                 ? `<div class="setting-sub">${E(T("minab_no_matches_in_category", "No matching apps"))}</div>`
-                : filtered.map((a, idx) => `
-                  <button class="perapp-app-row" data-runapp-idx="${idx}" style="text-align:start;cursor:pointer;">
-                    <div class="perapp-app-meta">
-                      <div class="perapp-app-name">${E(a.title ? `${a.name} — ${a.title}` : a.name)}</div>
-                      <div class="perapp-app-path">${E(a.path)}</div>
-                    </div>
-                    <span class="chip-btn" style="color:var(--connected);">${curSet.has(a.path.toLowerCase()) ? "✓" : "+"}</span>
-                  </button>`).join("");
-              box.querySelectorAll("[data-runapp-idx]").forEach((rowBtn) => {
-                rowBtn.onclick = async () => {
-                  const chosen = filtered[parseInt(rowBtn.getAttribute("data-runapp-idx"), 10)];
+                : filtered.map((a, idx) => {
+                  const lp = a.path.toLowerCase();
+                  const already = existingSet.has(lp);
+                  const checked = already || pendingAdd.has(a.path);
+                  return `
+                    <label class="perapp-app-row" style="cursor:${already ? "default" : "pointer"};opacity:${already ? "0.68" : "1"};">
+                      <input type="checkbox" data-runapp-cb="${idx}" ${checked ? "checked" : ""} ${already ? "disabled" : ""} style="accent-color:var(--indigo);width:16px;height:16px;" />
+                      <div class="perapp-app-meta">
+                        <div class="perapp-app-name">${E(a.title ? `${a.name} — ${a.title}` : a.name)}</div>
+                        <div class="perapp-app-path">${E(a.path)}</div>
+                      </div>
+                      ${already ? `<span class="chip-btn" style="color:var(--connected);font-size:11px;">Added</span>` : ""}
+                    </label>`;
+                }).join("");
+              box.querySelectorAll("[data-runapp-cb]").forEach((cb) => {
+                cb.onchange = () => {
+                  const chosen = filtered[parseInt(cb.getAttribute("data-runapp-cb"), 10)];
                   if (!chosen) return;
-                  const merged = Array.from(new Set([...(appState.settings.perAppPaths || []), chosen.path]));
-                  await saveSettingsPatch({ perAppPaths: merged });
-                  D.closeModal();
-                  renderSettings();
+                  if (cb.checked) pendingAdd.add(chosen.path);
+                  else pendingAdd.delete(chosen.path);
+                  updateBtnLabel();
                 };
               });
             };
             renderList();
             document.getElementById("runapp-search").oninput = (ev) => { q = ev.target.value; renderList(); };
+            if (addBtn) {
+              addBtn.onclick = async () => {
+                if (pendingAdd.size === 0) return;
+                const merged = Array.from(new Set([...(appState.settings.perAppPaths || []), ...pendingAdd]));
+                await saveSettingsPatch({ perAppPaths: merged });
+                D.closeModal();
+                renderSettings();
+              };
+            }
           },
         });
       };
@@ -1419,6 +1557,10 @@
       const res = await B.call("createDesktopShortcut");
       MinabToast(res.created ? T("win_shortcut_created", "Desktop shortcut created.") : "Could not create shortcut");
     };
+    document.getElementById("set-assoc-row").onclick = async () => {
+      const res = await B.call("registerOvpnAssociation");
+      MinabToast(res?.ok ? T("win_assoc_ovpn_done", ".ovpn files associated with Minab OpenVPN.") : "Could not update file association");
+    };
     document.getElementById("set-adv-toggle").onclick = () => { advancedOpen = !advancedOpen; renderSettings(); };
     if (advancedOpen) {
       document.getElementById("set-ovpn-exe").onclick = async () => {
@@ -1445,6 +1587,7 @@
       updateModalRefresh = D.showUpdateModal({
         getState: () => ({ checking: updateChecking, result: updateResult, currentVersion: appState?.appVersion }),
         onRecheck: () => triggerUpdateCheck(true),
+        onCancelCheck: () => cancelUpdateCheck(),
         onOpenUrl: (url) => B.call("openExternalUrl", { url }),
       });
       triggerUpdateCheck(true);
@@ -1493,15 +1636,17 @@
           ? `<div style="margin-top:8px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);"><span class="spinner indigo"></span><span>${E(T("minab_update_checking", "Checking GitHub for updates…"))}</span></div>`
           : updateResult
           ? `
-            <div style="margin-top:8px;background:var(--stat-bg);padding:9px 11px;border-radius:9px;font-size:12px;font-weight:600;color:${updateResult.updateAvailable ? "var(--connected)" : "var(--text-primary)"};">
-              ${updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
+            <div style="margin-top:8px;background:var(--stat-bg);padding:9px 11px;border-radius:9px;font-size:12px;font-weight:600;color:${updateResult.updateAvailable ? "var(--connected)" : updateResult.cancelled ? "var(--busy)" : "var(--text-primary)"};">
+              ${updateResult.cancelled ? E(T("minab_update_cancelled", "Update check cancelled.")) : updateResult.failed ? E(T("minab_update_failed", "Could not connect to GitHub.")) : updateResult.updateAvailable ? E(T("minab_about_update_ready", "New version %1$s available.", updateResult.latestTag)) : E(T("minab_about_up_to_date", "You are up to date (%1$s).", appState.appVersion))}
             </div>
             ${relNotes ? `
               <div style="font-size:11.5px;font-weight:700;color:var(--text-secondary);margin-top:8px;">${E(T("minab_whats_new", "What's new (%1$s)", updateResult.latestTag || appState.appVersion))}</div>
               <div class="release-notes-box">${E(relNotes)}</div>` : ""}`
           : ""}
         ${!updateChecking && updateResult?.updateAvailable && updateResult.downloadUrl ? `<button class="btn btn-primary" id="ab-dl-btn" style="width:100%;margin-top:8px;">${I.download(14)} <span>${E(T("minab_about_download_latest", "Download %1$s", updateResult.latestTag))}</span></button>` : ""}
-        <button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;" ${updateChecking ? "disabled" : ""}>${E(T("minab_check_update", "Check for updates"))}</button>
+        ${updateChecking
+          ? `<button class="btn btn-danger-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${I.close(13)} <span>${E(T("cancel", "Cancel"))}</span></button>`
+          : `<button class="btn btn-outline" id="ab-chk-btn" style="width:100%;margin-top:8px;">${E(T("minab_check_update", "Check for updates"))}</button>`}
       </div>
 
       <div class="card">
@@ -1524,7 +1669,7 @@
         <div style="font-size:11px;color:var(--text-secondary);">${E(T("minab_about_credits", "Built on OpenVPN 2.6 (GPLv2). Free, open-source."))}</div>
       </div>
     `;
-    document.getElementById("ab-chk-btn").onclick = () => triggerUpdateCheck(true);
+    document.getElementById("ab-chk-btn").onclick = () => updateChecking ? cancelUpdateCheck() : triggerUpdateCheck(true);
     document.getElementById("ab-feat-toggle").onclick = () => { aboutFeaturesOpen = !aboutFeaturesOpen; renderAbout(); };
     const dl = document.getElementById("ab-dl-btn");
     if (dl) dl.onclick = () => B.call("openExternalUrl", { url: updateResult.downloadUrl });
@@ -1535,15 +1680,25 @@
   async function triggerUpdateCheck(force) {
     updateChecking = true;
     if (activeTab === "about") renderAbout();
-    if (typeof updateModalRefresh === "function" && document.getElementById("upd-close")) updateModalRefresh();
-    updateResult = await B.call("checkUpdates", { force });
+    if (typeof updateModalRefresh === "function" && (document.getElementById("upd-close") || document.getElementById("upd-cancel"))) updateModalRefresh();
+    const res = await B.call("checkUpdates", { force });
     updateChecking = false;
-    if (typeof updateModalRefresh === "function" && document.getElementById("upd-close")) updateModalRefresh();
+    updateResult = res;
+    if (typeof updateModalRefresh === "function" && (document.getElementById("upd-close") || document.getElementById("upd-cancel"))) updateModalRefresh();
     renderActiveTab();
   }
 
+  async function cancelUpdateCheck() {
+    updateChecking = false;
+    updateResult = { checked: true, cancelled: true, updateAvailable: false, currentVersion: appState?.appVersion || "" };
+    try { await B.call("cancelUpdateCheck"); } catch {}
+    if (typeof updateModalRefresh === "function" && (document.getElementById("upd-close") || document.getElementById("upd-cancel"))) updateModalRefresh();
+    if (activeTab === "about") renderAbout();
+  }
+
   // --- OVERLAYS: BULK IMPORT, FAQ, DIAGNOSTICS, EDIT CONFIG ---
-  function openBulkImportOverlay() {
+  function openBulkImportOverlay(arg) {
+    const opts = arg && (arg.initialDroppedFiles || arg.initialExternalPaths) ? arg : {};
     const host = document.getElementById("overlay-host");
     let targetGroup = "__auto__";
     let skipIp = false;
@@ -1834,19 +1989,12 @@
       };
 
       const drop = document.getElementById("bi-drop");
-      drop.onclick = () => document.getElementById("bi-pick-ovpn")?.click();
-      drop.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("dragover"); };
-      drop.ondragleave = () => drop.classList.remove("dragover");
-      drop.ondrop = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        drop.classList.remove("dragover");
+      const processDroppedFiles = async (dropped) => {
+        if (!dropped || dropped.length === 0) {
+          MinabToast("No files detected in drop — use Select buttons below");
+          return;
+        }
         try {
-          const dropped = Array.from(e.dataTransfer?.files || []);
-          if (dropped.length === 0) {
-            MinabToast("No files detected in drop — use Select buttons below");
-            return;
-          }
           const payload = buildImportPayload();
           let res = await B.callWithFiles("importDroppedPaths", payload, dropped);
           if (res?.needFallback) {
@@ -1862,8 +2010,36 @@
           MinabToast(err?.message || String(err));
         }
       };
+      const processExternalPaths = async (paths) => {
+        if (!paths || paths.length === 0) return;
+        try {
+          const res = await B.call("importFilePaths", { paths, ...buildImportPayload() });
+          await handleImportRes(res);
+        } catch (err) {
+          MinabToast(err?.message || String(err));
+        }
+      };
+      window.__minabProcessDropped = processDroppedFiles;
+      drop.onclick = () => document.getElementById("bi-pick-ovpn")?.click();
+      drop.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add("dragover"); };
+      drop.ondragleave = () => drop.classList.remove("dragover");
+      drop.ondrop = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        drop.classList.remove("dragover");
+        document.getElementById("global-drop-overlay")?.classList.add("hidden");
+        const dropped = Array.from(e.dataTransfer?.files || []);
+        await processDroppedFiles(dropped);
+      };
+      draw._processDropped = processDroppedFiles;
+      draw._processExternal = processExternalPaths;
     };
     draw();
+    if (opts.initialDroppedFiles?.length && draw._processDropped) {
+      draw._processDropped(opts.initialDroppedFiles);
+    } else if (opts.initialExternalPaths?.length && draw._processExternal) {
+      draw._processExternal(opts.initialExternalPaths);
+    }
   }
 
   function openFaqOverlay() {
@@ -2280,8 +2456,48 @@
   }
 
   async function init() {
-    window.addEventListener("dragover", (e) => e.preventDefault());
-    window.addEventListener("drop", (e) => e.preventDefault());
+    let globalDragDepth = 0;
+    const dropOverlay = document.getElementById("global-drop-overlay");
+    const hideGlobalDrop = () => {
+      globalDragDepth = 0;
+      dropOverlay?.classList.add("hidden");
+    };
+    window.addEventListener("dragenter", (e) => {
+      if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+      e.preventDefault();
+      globalDragDepth++;
+      const bulkOpen = !!document.getElementById("bi-drop") && !document.getElementById("overlay-host")?.classList.contains("hidden");
+      if (!bulkOpen) {
+        const dt = document.getElementById("global-drop-title");
+        const ds = document.getElementById("global-drop-sub");
+        if (dt) dt.textContent = T("win_drop_global_title", "Drop .ovpn / .zip files to import");
+        if (ds) ds.textContent = T("win_drop_global_sub", "Opens Bulk Import and detects server groups automatically");
+        dropOverlay?.classList.remove("hidden");
+      }
+    });
+    window.addEventListener("dragover", (e) => { e.preventDefault(); });
+    window.addEventListener("dragleave", () => {
+      globalDragDepth = Math.max(0, globalDragDepth - 1);
+      if (globalDragDepth === 0) dropOverlay?.classList.add("hidden");
+    });
+    window.addEventListener("drop", (e) => {
+      e.preventDefault();
+      hideGlobalDrop();
+      const dropped = Array.from(e.dataTransfer?.files || []);
+      if (dropped.length === 0) return;
+      const bulkOpen = !!document.getElementById("bi-drop") && !document.getElementById("overlay-host")?.classList.contains("hidden");
+      if (bulkOpen && typeof window.__minabProcessDropped === "function") {
+        window.__minabProcessDropped(dropped);
+      } else {
+        openBulkImportOverlay({ initialDroppedFiles: dropped });
+      }
+    });
+
+    B.on("externalFilesOpened", (p) => {
+      if (Array.isArray(p?.paths) && p.paths.length > 0) {
+        openBulkImportOverlay({ initialExternalPaths: p.paths });
+      }
+    });
 
     document.querySelectorAll(".nav-tab").forEach((b) => {
       b.onclick = () => switchTab(b.getAttribute("data-tab"));
@@ -2389,7 +2605,14 @@
 
     await reloadState();
     const isSmoke = new URLSearchParams(location.search).get("smoke") === "1";
-    if (!isSmoke) triggerUpdateCheck(false);
+    if (!isSmoke) {
+      triggerUpdateCheck(false);
+      B.call("takePendingExternalFiles").then((p) => {
+        if (Array.isArray(p?.paths) && p.paths.length > 0) {
+          openBulkImportOverlay({ initialExternalPaths: p.paths });
+        }
+      }).catch(() => {});
+    }
 
     if (durationTimer) clearInterval(durationTimer);
     durationTimer = setInterval(() => {

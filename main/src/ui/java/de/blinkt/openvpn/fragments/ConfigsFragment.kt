@@ -64,6 +64,7 @@ import de.blinkt.openvpn.minab.MinabDeadServersDialog
 import de.blinkt.openvpn.minab.MinabDialogs
 import de.blinkt.openvpn.minab.MinabFavorites
 import de.blinkt.openvpn.minab.MinabFlowLayout
+import de.blinkt.openvpn.minab.MinabNewBadgeStore
 import de.blinkt.openvpn.minab.MinabProfileBus
 import de.blinkt.openvpn.minab.MinabRealTestSettings
 import de.blinkt.openvpn.minab.MinabRealTestSettingsPanel
@@ -711,6 +712,7 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun editVPN(profile: VpnProfile) {
+        MinabNewBadgeStore.markProfileSeen(requireContext(), profile.getUUIDString())
         val intent = Intent(requireContext(), VPNPreferences::class.java)
             .putExtra(
                 requireContext().packageName + ".profileUUID",
@@ -1214,7 +1216,9 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
         }
         val signature = "$wrapped|" + (selectedCategory ?: "all") + "|" +
             "$allCount,$favCount,$activeCount,$inactiveCount|" +
-            ordered.joinToString(",") { "$it:${groupCounts[it] ?: 0}" }
+            ordered.joinToString(",") {
+                "$it:${groupCounts[it] ?: 0}:${MinabNewBadgeStore.isGroupNew(context, it)}:${MinabNewBadgeStore.hasGroupNewConfigs(context, it)}"
+            }
         if (signature == chipsSignature && container.childCount > 0) {
             chipsScroll?.visibility = if (wrapped) View.GONE else View.VISIBLE
             chipsFlow?.visibility = if (wrapped) View.VISIBLE else View.GONE
@@ -1302,18 +1306,11 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
 
     private fun addSimpleChip(container: ViewGroup, category: String?, count: Int) {
         val context = requireContext()
-        val label = "${category ?: getString(R.string.minab_all_tab)} ($count)"
+        val labelText = "${category ?: getString(R.string.minab_all_tab)} ($count)"
         val selected = category == selectedCategory
-        val chip = TextView(context).apply {
-            text = label
-            textSize = 11f
-            setTextColor(
-                ContextCompat.getColor(
-                    context,
-                    if (selected) R.color.minab_teal_dark else R.color.minab_chip_text
-                )
-            )
-            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        val tab = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(
                 if (selected) R.drawable.minab_chip_bg_selected else R.drawable.minab_chip_bg
             )
@@ -1322,12 +1319,35 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = if (container is MinabFlowLayout) 0 else dp(6) }
-            setOnClickListener {
-                selectedCategory = category
-                refreshList()
-            }
         }
-        container.addView(chip)
+        val hasNewCfg = category != null && MinabNewBadgeStore.hasGroupNewConfigs(context, category)
+        val isNewGrp = category != null && MinabNewBadgeStore.isGroupNew(context, category)
+        if (hasNewCfg) {
+            tab.addView(MinabNewBadgeStore.createBlueDotView(context))
+        }
+        val chip = TextView(context).apply {
+            text = labelText
+            textSize = 11f
+            setTextColor(
+                ContextCompat.getColor(
+                    context,
+                    if (selected) R.color.minab_teal_dark else R.color.minab_chip_text
+                )
+            )
+            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+        tab.addView(chip)
+        if (isNewGrp) {
+            tab.addView(MinabNewBadgeStore.createNewGroupPill(context))
+        }
+        tab.setOnClickListener {
+            selectedCategory = category
+            if (category != null) {
+                MinabNewBadgeStore.markGroupSeen(context, category)
+            }
+            refreshList()
+        }
+        container.addView(tab)
     }
 
     private fun addStatusFilterTab(
@@ -1465,9 +1485,11 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
     }
 
     private fun onConfigRowClick(profile: VpnProfile) {
+        MinabNewBadgeStore.markProfileSeen(requireContext(), profile.getUUIDString())
         if (selectedUuids.isNotEmpty()) {
             toggleSelection(profile)
         } else {
+            refreshList()
             showConfigActionsDialog(profile)
         }
     }
@@ -2380,6 +2402,7 @@ class ConfigsFragment : Fragment(), VpnStatus.StateListener {
 
             holder.indexText.text = (index + 1).toString()
             holder.name.text = profile.mName ?: ""
+            MinabNewBadgeStore.applyProfileTitleBadge(ctx, holder.name, profile)
             holder.subtitle.text = "[" + profile.getGroupsDisplayText() + "]"
             holder.flag.setImageResource(FlagHelper.flagResForProfile(profile, ctx))
             holder.flag.visibility = View.VISIBLE

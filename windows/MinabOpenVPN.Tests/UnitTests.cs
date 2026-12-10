@@ -545,7 +545,9 @@ public sealed class UnitTests
 
         var includeRuntime = OvpnParser.BuildRuntimeOvpn(p, 25341, null, null, includeOnlySplitTunnel: true);
         Assert.Contains("pull-filter ignore \"redirect-gateway\"", includeRuntime);
-        Assert.Contains("pull-filter ignore \"route\"", includeRuntime);
+        Assert.Contains("pull-filter ignore \"route \"", includeRuntime);
+        Assert.Contains("pull-filter ignore \"ifconfig-ipv6\"", includeRuntime);
+        Assert.Contains("pull-filter ignore \"route-ipv6\"", includeRuntime);
         Assert.Contains("route 0.0.0.0 0.0.0.0 vpn_gateway 9999", includeRuntime);
         Assert.DoesNotContain("block-outside-dns", includeRuntime);
     }
@@ -620,5 +622,43 @@ public sealed class UnitTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, true);
         }
+    }
+
+    [Fact]
+    public void NewBadgeTracking_MarksImportedConfigsAndNewGroupsAndClearsWhenSeen()
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var cats = new CategoryState();
+        var prof = new VpnProfile { Uuid = "u-new-1", Name = "de-01", ImportedAtMs = now };
+
+        cats.GroupCreatedAtMs["Germany"] = now;
+        cats.GroupNewConfigAtMs["Germany"] = now;
+
+        Assert.True(AppController.IsProfileNewLocked(cats, prof, now + 1000));
+        Assert.True(AppController.IsGroupNewLocked(cats, "Germany", now + 1000));
+        Assert.True(AppController.HasGroupNewConfigsLocked(cats, "Germany", now + 1000));
+
+        // Expired after 24h + 1s
+        Assert.False(AppController.IsProfileNewLocked(cats, prof, now + AppController.NewBadgeWindowMs + 1000));
+        Assert.False(AppController.IsGroupNewLocked(cats, "Germany", now + AppController.NewBadgeWindowMs + 1000));
+
+        // Cleared once seen
+        cats.ProfileSeenAtMs[prof.Uuid] = now + 500;
+        cats.GroupSeenAtMs["Germany"] = now + 500;
+        Assert.False(AppController.IsProfileNewLocked(cats, prof, now + 1000));
+        Assert.False(AppController.IsGroupNewLocked(cats, "Germany", now + 1000));
+        Assert.False(AppController.HasGroupNewConfigsLocked(cats, "Germany", now + 1000));
+    }
+
+    [Fact]
+    public async Task UpdateService_CancelActiveCheck_CancelsInFlightRequestCleanly()
+    {
+        var svc = new UpdateService();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var res = await svc.CheckForUpdatesAsync(force: true, cts.Token);
+        Assert.True(res.Checked);
+        Assert.True(res.Cancelled);
+        Assert.False(res.Failed);
     }
 }

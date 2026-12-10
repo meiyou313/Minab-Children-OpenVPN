@@ -93,6 +93,7 @@ import de.blinkt.openvpn.minab.MinabFavorites
 import de.blinkt.openvpn.minab.MinabFlowLayout
 import de.blinkt.openvpn.minab.MinabIpCheck
 import de.blinkt.openvpn.minab.MinabProfileBus
+import de.blinkt.openvpn.minab.MinabNewBadgeStore
 import de.blinkt.openvpn.minab.MinabRealTestSettings
 import de.blinkt.openvpn.minab.MinabRealTestSettingsPanel
 import de.blinkt.openvpn.minab.MinabRedetectIpDialog
@@ -512,6 +513,7 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
             return
         }
         val uuid = profile.getUUIDString()
+        MinabNewBadgeStore.markProfileSeen(requireContext(), uuid)
         val activeMatch = VpnStatus.isVPNActive() && uuid == VpnStatus.getLastConnectedVPNProfile()
         val pendingMatch = uuid == MinabConnectState.getPendingConnectUuid()
         if (activeMatch || pendingMatch) {
@@ -1144,7 +1146,9 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
         }
         val signature = "$wrapped|" + (selectedCategory ?: "all") + "|" +
             "$allCount,$favCount,$activeCount,$inactiveCount|" +
-            ordered.joinToString(",") { "$it:${groupCounts[it] ?: 0}" }
+            ordered.joinToString(",") {
+                "$it:${groupCounts[it] ?: 0}:${MinabNewBadgeStore.isGroupNew(context, it)}:${MinabNewBadgeStore.hasGroupNewConfigs(context, it)}"
+            }
         if (signature == chipsSignature && container.childCount > 0) {
             categoryChipsScroll?.visibility = if (wrapped) View.GONE else View.VISIBLE
             categoryChipsFlow?.visibility = if (wrapped) View.VISIBLE else View.GONE
@@ -1336,6 +1340,11 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = if (container is MinabFlowLayout) 0 else dp(6) }
         }
+        val hasNewCfg = category != null && MinabNewBadgeStore.hasGroupNewConfigs(context, category)
+        val isNewGrp = category != null && MinabNewBadgeStore.isGroupNew(context, category)
+        if (hasNewCfg) {
+            tab.addView(MinabNewBadgeStore.createBlueDotView(context))
+        }
         val base = category ?: getString(R.string.minab_all_tab)
         val label = TextView(context).apply {
             text = "$base ($count)"
@@ -1349,8 +1358,14 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
             setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
         }
         tab.addView(label)
+        if (isNewGrp) {
+            tab.addView(MinabNewBadgeStore.createNewGroupPill(context))
+        }
         tab.setOnClickListener {
             selectedCategory = category
+            if (category != null) {
+                MinabNewBadgeStore.markGroupSeen(context, category)
+            }
             populateVpnList()
         }
         container.addView(tab)
@@ -2736,6 +2751,7 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
     }
 
     private fun editVPN(profile: VpnProfile) {
+        MinabNewBadgeStore.markProfileSeen(requireContext(), profile.getUUIDString())
         mEditProfile = profile
         val vprefintent = Intent(requireActivity(), VPNPreferences::class.java)
             .putExtra(requireActivity().packageName + ".profileUUID", profile.getUUID().toString())
@@ -2975,6 +2991,7 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
             }
 
             holder.title.text = profile.mName ?: ""
+            MinabNewBadgeStore.applyProfileTitleBadge(ctx, holder.title, profile)
             holder.title.setTextColor(
                 ContextCompat.getColor(
                     ctx,
@@ -3011,6 +3028,7 @@ class VPNProfileList : Fragment(), View.OnClickListener, StateListener, ByteCoun
             holder.flag.visibility = View.VISIBLE
 
             val uuid = profile.getUUIDString()
+        MinabNewBadgeStore.markProfileSeen(requireContext(), uuid)
             val pingShown = bindRowBadge(
                 badge = holder.pingBadge,
                 ms = profile.mLastPingMs,

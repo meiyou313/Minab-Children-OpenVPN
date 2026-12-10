@@ -262,6 +262,7 @@ public final class CategoryStore {
         if (old != null) stored.addAll(old);
         if (!containsIgnoreCase(stored, name) && stored.add(name)) {
             prefs(context).edit().putStringSet(KEY_CATEGORIES, stored).apply();
+            MinabNewBadgeStore.markGroupCreated(context, name);
         }
     }
 

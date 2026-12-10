@@ -699,9 +699,19 @@ class GeneralSettings : Fragment() {
             text = getString(R.string.minab_update_checking)
             textSize = 14f
             setTextColor(ContextCompat.getColor(ctx, R.color.minab_text_primary))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val cancelChip = TextView(ctx).apply {
+            text = getString(R.string.cancel)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(ctx, R.color.minab_danger))
+            setBackgroundResource(R.drawable.minab_chip_bg)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
         statusRow.addView(spinner)
         statusRow.addView(statusText)
+        statusRow.addView(cancelChip)
         root.addView(statusRow)
 
         val notesHeader = TextView(ctx).apply {
@@ -732,23 +742,42 @@ class GeneralSettings : Fragment() {
             )
         )
 
+        var checkHandle: MinabUpdateChecker.CheckHandle? = null
         val dialog = AlertDialog.Builder(ctx)
             .setTitle(R.string.minab_check_update)
             .setView(root)
             .setPositiveButton(R.string.minab_about_open_releases) { _, _ ->
                 MinabUpdateChecker.openLatestRelease(ctx)
             }
-            .setNegativeButton(android.R.string.ok, null)
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                checkHandle?.cancel()
+            }
             .create()
+
+        dialog.setOnDismissListener {
+            checkHandle?.cancel()
+        }
+
+        cancelChip.setOnClickListener {
+            checkHandle?.cancel()
+            spinner.visibility = View.GONE
+            cancelChip.visibility = View.GONE
+            statusText.text = getString(R.string.cancel)
+            statusText.setTextColor(ContextCompat.getColor(ctx, R.color.minab_text_secondary))
+            updateSummaryView?.text = getString(R.string.minab_check_update_summary)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setText(android.R.string.ok)
+        }
 
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
 
         updateSummaryView?.text = getString(R.string.minab_update_checking)
-        MinabUpdateChecker.check(ctx, true) { latest, available ->
-            if (!isAdded || !dialog.isShowing) return@check
+        checkHandle = MinabUpdateChecker.checkCancellable(ctx, true) { latest, available ->
+            if (!isAdded || !dialog.isShowing) return@checkCancellable
             minabLatestTag = latest
             spinner.visibility = View.GONE
+            cancelChip.visibility = View.GONE
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setText(android.R.string.ok)
 
             val summaryStr = when {
                 latest == null -> getString(R.string.minab_update_failed)

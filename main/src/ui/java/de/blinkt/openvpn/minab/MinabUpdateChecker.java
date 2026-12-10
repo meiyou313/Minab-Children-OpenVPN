@@ -47,6 +47,40 @@ public final class MinabUpdateChecker {
         void onResult(String latestTag, boolean updateAvailable);
     }
 
+    public static final class CheckHandle {
+        private volatile boolean cancelled;
+        private volatile HttpURLConnection activeConn;
+
+        public boolean isCancelled() {
+            return cancelled;
+        }
+
+        void setConnection(HttpURLConnection conn) {
+            activeConn = conn;
+            if (cancelled && conn != null) {
+                new Thread(() -> {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }).start();
+            }
+        }
+
+        public void cancel() {
+            cancelled = true;
+            final HttpURLConnection c = activeConn;
+            if (c != null) {
+                new Thread(() -> {
+                    try {
+                        c.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }).start();
+            }
+        }
+    }
+
     private static final class ReleaseMeta {
         final String tag;
         final String releaseUrl;
@@ -159,30 +193,48 @@ public final class MinabUpdateChecker {
      * 24 h ago is returned without network. Callback always runs on main thread.
      */
     public static void check(final Context context, final boolean force, final Callback callback) {
+        checkCancellable(context, force, callback);
+    }
+
+    /**
+     * Same as check(), but returns a CheckHandle that lets callers abort an
+     * in-flight GitHub check immediately.
+     */
+    public static CheckHandle checkCancellable(
+            final Context context, final boolean force, final Callback callback) {
+        final CheckHandle handle = new CheckHandle();
         final Context appContext = context.getApplicationContext();
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         new Thread(() -> {
+            if (handle.isCancelled()) return;
             if (!force) {
                 SharedPreferences p = prefs(appContext);
                 long checkedAt = p.getLong(KEY_CHECKED_AT, 0);
                 if (System.currentTimeMillis() - checkedAt < CHECK_INTERVAL_MS) {
                     final String cached = p.getString(KEY_LATEST_TAG, null);
-                    mainHandler.post(() -> callback.onResult(
-                            cached, cached != null && isNewer(BuildConfig.VERSION_NAME, cached)));
+                    mainHandler.post(() -> {
+                        if (!handle.isCancelled()) {
+                            callback.onResult(
+                                    cached, cached != null && isNewer(BuildConfig.VERSION_NAME, cached));
+                        }
+                    });
                     return;
                 }
             }
             ReleaseMeta meta = null;
-            try {
-                meta = fetchLatestApi();
-            } catch (Exception ignored) {
-            }
-            if (meta == null) {
+            if (!handle.isCancelled()) {
                 try {
-                    meta = fetchLatestWebPage();
+                    meta = fetchLatestApi(handle);
                 } catch (Exception ignored) {
                 }
             }
+            if (meta == null && !handle.isCancelled()) {
+                try {
+                    meta = fetchLatestWebPage(handle);
+                } catch (Exception ignored) {
+                }
+            }
+            if (handle.isCancelled()) return;
             String latestTag;
             if (meta != null && meta.tag != null) {
                 latestTag = meta.tag;
@@ -209,13 +261,19 @@ public final class MinabUpdateChecker {
                 latestTag = force ? null : prefs(appContext).getString(KEY_LATEST_TAG, null);
             }
             final String found = latestTag;
-            mainHandler.post(() -> callback.onResult(
-                    found, found != null && isNewer(BuildConfig.VERSION_NAME, found)));
+            mainHandler.post(() -> {
+                if (!handle.isCancelled()) {
+                    callback.onResult(
+                            found, found != null && isNewer(BuildConfig.VERSION_NAME, found));
+                }
+            });
         }).start();
+        return handle;
     }
 
-    private static ReleaseMeta fetchLatestApi() throws Exception {
+    private static ReleaseMeta fetchLatestApi(CheckHandle handle) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(API_URL).openConnection();
+        handle.setConnection(conn);
         try {
             conn.setConnectTimeout(HTTP_TIMEOUT_MS);
             conn.setReadTimeout(HTTP_TIMEOUT_MS);
@@ -258,8 +316,9 @@ public final class MinabUpdateChecker {
         }
     }
 
-    private static ReleaseMeta fetchLatestWebPage() throws Exception {
+    private static ReleaseMeta fetchLatestWebPage(CheckHandle handle) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(RELEASES_URL).openConnection();
+        handle.setConnection(conn);
         try {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(HTTP_TIMEOUT_MS);

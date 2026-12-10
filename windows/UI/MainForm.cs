@@ -30,7 +30,20 @@ public sealed class MainForm : Form
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    private const int WmSetIcon = 0x0080;
+    private static readonly IntPtr IconSmall = IntPtr.Zero;
+    private static readonly IntPtr IconBig = new(1);
+
     private readonly AppController _app;
+    private readonly List<string> _pendingExternalFiles = new();
+    private Icon? _appIcon;
+    private Icon? _smallAppIcon;
     private readonly WebView2 _webView;
     private readonly WebBridge _bridge;
     private readonly TrayManager? _tray;
@@ -46,12 +59,15 @@ public sealed class MainForm : Form
         bool smokeTest,
         bool startMinimized,
         string? autoConnectUuid,
-        bool autoRealTest)
+        bool autoRealTest,
+        IReadOnlyList<string>? initialFiles = null)
     {
         _app = app;
         _smokeTest = smokeTest;
         _autoConnectUuid = autoConnectUuid;
         _autoRealTest = autoRealTest;
+        if (initialFiles != null && initialFiles.Count > 0)
+            _pendingExternalFiles.AddRange(initialFiles);
 
         Text = AppConstants.AppName;
         MinimumSize = new Size(390, 640);
@@ -59,11 +75,11 @@ public sealed class MainForm : Form
             Math.Clamp(_app.Settings.WindowWidth, 390, 1400),
             Math.Clamp(_app.Settings.WindowHeight, 640, 1400));
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "minab.ico");
-        if (File.Exists(icoPath))
-        {
-            try { Icon = new Icon(icoPath); } catch { }
-        }
+        var (bigIcon, smallIcon) = LoadAppIcons();
+        _appIcon = bigIcon;
+        _smallAppIcon = smallIcon;
+        if (_appIcon != null)
+            Icon = _appIcon;
 
         if (smokeTest)
         {
@@ -157,7 +173,7 @@ public sealed class MainForm : Form
                 smokeDialogTimer.Start();
             }
 
-            var initTask = _app.InitializeAsync();
+            var initTask = _app.InitializeAsync(!_smokeTest);
             _webView.Source = new Uri(_smokeTest ? "https://minab.local/index.html?smoke=1" : "https://minab.local/index.html");
 
             if (_smokeTest)
@@ -244,6 +260,27 @@ public sealed class MainForm : Form
         catch { _webViewSuspended = false; }
     }
 
+    public IReadOnlyList<string> TakePendingExternalFiles()
+    {
+        lock (_pendingExternalFiles)
+        {
+            if (_pendingExternalFiles.Count == 0) return Array.Empty<string>();
+            var copy = _pendingExternalFiles.ToList();
+            _pendingExternalFiles.Clear();
+            return copy;
+        }
+    }
+
+    public void QueueExternalFiles(IReadOnlyList<string> paths)
+    {
+        if (IsDisposed || paths.Count == 0) return;
+        lock (_pendingExternalFiles)
+            _pendingExternalFiles.AddRange(paths);
+        ShowAndFocus();
+        var copy = paths.ToList();
+        _bridge.PostMessage(new { eventName = "externalFilesOpened", payload = new { paths = copy } });
+    }
+
     public void ShowAndFocus()
     {
         if (IsDisposed) return;
@@ -295,10 +332,93 @@ public sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyWindowIcons();
+    }
+
+    private void ApplyWindowIcons()
+    {
+        try
+        {
+            if (_smallAppIcon != null)
+                SendMessage(Handle, WmSetIcon, IconSmall, _smallAppIcon.Handle);
+            if (_appIcon != null)
+                SendMessage(Handle, WmSetIcon, IconBig, _appIcon.Handle);
+        }
+        catch { }
+    }
+
+    private static (Icon? Big, Icon? Small) LoadAppIcons()
+    {
+        try
+        {
+            var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "minab.ico");
+            if (File.Exists(icoPath))
+            {
+                var big = new Icon(icoPath, 48, 48);
+                var small = new Icon(icoPath, 16, 16);
+                return (big, small);
+            }
+        }
+        catch { }
+
+        try
+        {
+            var pngPath = Path.Combine(AppContext.BaseDirectory, "WebUI", "assets", "logo.png");
+            if (File.Exists(pngPath))
+            {
+                using var fs = File.OpenRead(pngPath);
+                using var raw = new Bitmap(fs);
+                return (BitmapToIcon(raw, 48), BitmapToIcon(raw, 16));
+            }
+        }
+        catch { }
+
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exePath);
+                if (extracted != null)
+                {
+                    var big = new Icon(extracted, 48, 48);
+                    var small = new Icon(extracted, 16, 16);
+                    extracted.Dispose();
+                    return (big, small);
+                }
+            }
+        }
+        catch { }
+
+        return (null, null);
+    }
+
+    private static Icon BitmapToIcon(Bitmap src, int size)
+    {
+        using var scaled = new Bitmap(size, size);
+        using (var g = Graphics.FromImage(scaled))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.Clear(Color.Transparent);
+            g.DrawImage(src, new Rectangle(0, 0, size, size));
+        }
+        var hIcon = scaled.GetHicon();
+        var icon = (Icon)Icon.FromHandle(hIcon).Clone();
+        DestroyIcon(hIcon);
+        return icon;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _appIcon?.Dispose();
+            _smallAppIcon?.Dispose();
             _tray?.Dispose();
             _widget?.Dispose();
             _webView?.Dispose();

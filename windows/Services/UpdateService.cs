@@ -6,25 +6,44 @@ namespace MinabOpenVPN.Services;
 public sealed class UpdateService
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly object _ctsLock = new();
+    private CancellationTokenSource? _activeCts;
     private UpdateCheckResult? _cached;
     private long _cachedAtMs;
 
     public UpdateService()
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN-Windows/0.9.8.8-beta");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("MinabOpenVPN-Windows/0.9.8.9-beta");
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
-    public async Task<UpdateCheckResult> CheckForUpdatesAsync(bool force = false)
+    public void CancelActiveCheck()
+    {
+        lock (_ctsLock)
+        {
+            try { _activeCts?.Cancel(); } catch { }
+        }
+    }
+
+    public async Task<UpdateCheckResult> CheckForUpdatesAsync(bool force = false, CancellationToken externalCt = default)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (!force && _cached != null && now - _cachedAtMs < 24 * 60 * 60 * 1000L)
             return _cached;
 
+        CancellationTokenSource ownCts;
+        lock (_ctsLock)
+        {
+            try { _activeCts?.Cancel(); } catch { }
+            ownCts = new CancellationTokenSource();
+            _activeCts = ownCts;
+        }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ownCts.Token, externalCt);
+
         try
         {
             var url = $"https://api.github.com/repos/{AppConstants.RepoOwner}/{AppConstants.RepoName}/releases?per_page=8";
-            var json = await _http.GetStringAsync(url);
+            var json = await _http.GetStringAsync(url, linked.Token);
             var res = ParseReleaseArrayJson(json, AppConstants.VersionName);
             if (!res.Failed)
             {
@@ -32,6 +51,16 @@ public sealed class UpdateService
                 _cachedAtMs = now;
             }
             return res;
+        }
+        catch (OperationCanceledException)
+        {
+            return new UpdateCheckResult
+            {
+                Checked = true,
+                Cancelled = true,
+                CurrentVersion = AppConstants.VersionName,
+                ReleaseUrl = AppConstants.ReleasesUrl
+            };
         }
         catch
         {
@@ -42,6 +71,15 @@ public sealed class UpdateService
                 CurrentVersion = AppConstants.VersionName,
                 ReleaseUrl = AppConstants.ReleasesUrl
             };
+        }
+        finally
+        {
+            lock (_ctsLock)
+            {
+                if (ReferenceEquals(_activeCts, ownCts))
+                    _activeCts = null;
+            }
+            ownCts.Dispose();
         }
     }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 using MinabOpenVPN.Core;
@@ -11,6 +12,7 @@ namespace MinabOpenVPN.Services;
 public sealed class AppController : IDisposable
 {
     private readonly object _profilesLock = new();
+    private readonly SemaphoreSlim _redetectGate = new(1, 1);
     private CancellationTokenSource? _redetectCts;
     private volatile bool _isRedetectRunning;
     private int _failoverAttempts;
@@ -88,9 +90,18 @@ public sealed class AppController : IDisposable
         }
     }
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(bool autoRegisterOvpn = true)
     {
         Diag.Breadcrumb($"APP launched {AppConstants.VersionName}");
+        if (autoRegisterOvpn)
+        {
+            try
+            {
+                if (!IsOvpnFileAssociated())
+                    RegisterOvpnFileAssociation();
+            }
+            catch { }
+        }
         await RefreshPublicIpAsync();
         if (Settings.KeepVpnConnected && !string.IsNullOrEmpty(Settings.DefaultVpnUuid) &&
             OpenVpnManager.IsAdministrator())
@@ -399,6 +410,8 @@ public sealed class AppController : IDisposable
                 active = SplitTunnel.IsActive,
                 mode = SplitTunnel.ActiveMode,
                 appCount = SplitTunnel.ActiveAppCount,
+                tcpCount = SplitTunnel.RoutedTcpCount,
+                udpCount = SplitTunnel.RoutedUdpCount,
                 error = SplitTunnel.LastError
             }
         };
@@ -435,6 +448,7 @@ public sealed class AppController : IDisposable
         var smartDot = ProfileLogicService.HasSmartMaintenanceHint(list, catState, favs, stats, Vpn.ActiveProfileUuid);
         var testingSet = Tester.GetTestingUuidsSnapshot();
         var (savedUser, _) = Storage.LoadSharedCredentials();
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         return new
         {
@@ -463,6 +477,8 @@ public sealed class AppController : IDisposable
                 name = c,
                 flag = CountryCodes.FlagCodeForCategory(c),
                 isManual = manualSet.Contains(c),
+                isNewGroup = IsGroupNewLocked(catState, c, nowMs),
+                hasNewConfigs = HasGroupNewConfigsLocked(catState, c, nowMs),
                 count = list.Count(p => p.Groups.Contains(c, StringComparer.OrdinalIgnoreCase))
             }).ToList(),
             profiles = list.Select(p => new
@@ -488,6 +504,7 @@ public sealed class AppController : IDisposable
                 isFavorite = favs.Contains(p.Uuid),
                 isStalePing = stale.PingUuids.Contains(p.Uuid),
                 isStaleReal = stale.RealUuids.Contains(p.Uuid),
+                isNew = IsProfileNewLocked(catState, p, nowMs),
                 isHealthy = ProfileLogicService.IsHealthy(p),
                 isTested = ProfileLogicService.IsTested(p),
                 isFailed = ProfileLogicService.IsFailed(p)
@@ -561,27 +578,46 @@ public sealed class AppController : IDisposable
 
         lock (_profilesLock)
         {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if (useFixedGroup && targetGroup != null)
             {
                 var g = ProfileLogicService.NormaliseCategory(targetGroup);
+                bool brandNew = !Categories.Categories.Contains(g, StringComparer.OrdinalIgnoreCase) &&
+                                !Profiles.Any(x => x.Groups.Contains(g, StringComparer.OrdinalIgnoreCase));
                 if (!Categories.Categories.Contains(g, StringComparer.OrdinalIgnoreCase))
                     Categories.Categories.Add(g);
                 if (!Categories.ManualCategories.Contains(g, StringComparer.OrdinalIgnoreCase))
                     Categories.ManualCategories.Add(g);
+                if (brandNew)
+                    Categories.GroupCreatedAtMs[g] = nowMs;
             }
 
             foreach (var p in parsed)
             {
+                p.ImportedAtMs = nowMs;
                 if (useFixedGroup && targetGroup != null)
-                    ProfileLogicService.SetProfileSingleGroup(p, targetGroup);
+                {
+                    var g = ProfileLogicService.NormaliseCategory(targetGroup);
+                    ProfileLogicService.SetProfileSingleGroup(p, g);
+                    Categories.GroupNewConfigAtMs[g] = nowMs;
+                }
                 else
                 {
                     var offline = CountryCodes.GuessOfflineCountryName(p.Name, p.PrimaryRemoteHost);
                     if (!string.IsNullOrEmpty(offline))
                     {
+                        bool brandNew = !Categories.Categories.Contains(offline, StringComparer.OrdinalIgnoreCase) &&
+                                        !Profiles.Any(x => x.Groups.Contains(offline, StringComparer.OrdinalIgnoreCase));
                         ProfileLogicService.SetProfileSingleGroup(p, offline);
                         if (!Categories.Categories.Contains(offline, StringComparer.OrdinalIgnoreCase))
                             Categories.Categories.Add(offline);
+                        if (brandNew)
+                            Categories.GroupCreatedAtMs[offline] = nowMs;
+                        Categories.GroupNewConfigAtMs[offline] = nowMs;
+                    }
+                    else
+                    {
+                        Categories.GroupNewConfigAtMs[AppConstants.DefaultCategory] = nowMs;
                     }
                 }
 
@@ -599,7 +635,7 @@ public sealed class AppController : IDisposable
 
         if (!useFixedGroup && autoDetectCountry && !skipIpDetection)
         {
-            _ = Task.Run(() => RedetectCountriesAsync(parsed, forceRefresh: false, assignGroups: true));
+            _ = Task.Run(() => RedetectCountriesAsync(parsed, forceRefresh: false, assignGroups: true, replaceInFlight: false));
         }
 
         return (parsed.Count, skipped, failed, parsed.Select(p => p.Uuid).ToList());
@@ -608,10 +644,14 @@ public sealed class AppController : IDisposable
     public async Task<int> RedetectCountriesAsync(
         IReadOnlyList<VpnProfile> targets,
         bool forceRefresh,
-        bool assignGroups = true)
+        bool assignGroups = true,
+        bool replaceInFlight = true)
     {
         if (targets.Count == 0) return 0;
-        _redetectCts?.Cancel();
+        if (replaceInFlight)
+            _redetectCts?.Cancel();
+
+        await _redetectGate.WaitAsync();
         var cts = new CancellationTokenSource();
         _redetectCts = cts;
         _isRedetectRunning = true;
@@ -637,9 +677,16 @@ public sealed class AppController : IDisposable
                                 var manualKept = profile.Groups
                                     .Where(g => Categories.ManualCategories.Contains(g, StringComparer.OrdinalIgnoreCase))
                                     .ToList();
+                                bool brandNew = !Categories.Categories.Contains(countryName, StringComparer.OrdinalIgnoreCase) &&
+                                                !Profiles.Any(x => x.Groups.Contains(countryName, StringComparer.OrdinalIgnoreCase));
                                 profile.Groups = new List<string> { countryName };
                                 foreach (var mg in manualKept)
                                     ProfileLogicService.AddGroupToProfile(profile, mg);
+                                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                                if (brandNew)
+                                    Categories.GroupCreatedAtMs[countryName] = nowMs;
+                                if (profile.ImportedAtMs > 0 && nowMs - profile.ImportedAtMs <= NewBadgeWindowMs)
+                                    Categories.GroupNewConfigAtMs[countryName] = nowMs;
                             }
                             if (!Categories.Categories.Contains(countryName, StringComparer.OrdinalIgnoreCase))
                                 Categories.Categories.Add(countryName);
@@ -662,12 +709,64 @@ public sealed class AppController : IDisposable
         finally
         {
             _isRedetectRunning = false;
+            _redetectGate.Release();
             SaveAllProfilesAndMeta();
             UiEvent?.Invoke("redetectProgress", new { running = false, done = targets.Count, total = targets.Count, updated });
             UiEvent?.Invoke("profilesChanged", null);
             StateSnapshotChanged?.Invoke();
         }
         return updated;
+    }
+
+    public const long NewBadgeWindowMs = 24L * 60 * 60 * 1000L;
+
+    public static bool IsProfileNewLocked(CategoryState cats, VpnProfile p, long nowMs) =>
+        p.ImportedAtMs > 0 &&
+        nowMs - p.ImportedAtMs <= NewBadgeWindowMs &&
+        (!cats.ProfileSeenAtMs.TryGetValue(p.Uuid, out var seen) || seen < p.ImportedAtMs);
+
+    public static bool IsGroupNewLocked(CategoryState cats, string group, long nowMs) =>
+        cats.GroupCreatedAtMs.TryGetValue(group, out var created) &&
+        created > 0 &&
+        nowMs - created <= NewBadgeWindowMs &&
+        (!cats.GroupSeenAtMs.TryGetValue(group, out var seen) || seen < created);
+
+    public static bool HasGroupNewConfigsLocked(CategoryState cats, string group, long nowMs) =>
+        cats.GroupNewConfigAtMs.TryGetValue(group, out var added) &&
+        added > 0 &&
+        nowMs - added <= NewBadgeWindowMs &&
+        (!cats.GroupSeenAtMs.TryGetValue(group, out var seen) || seen < added);
+
+    public void StampNewManualGroup(string groupName)
+    {
+        var g = ProfileLogicService.NormaliseCategory(groupName);
+        if (string.IsNullOrEmpty(g) || g.Equals(AppConstants.DefaultCategory, StringComparison.OrdinalIgnoreCase))
+            return;
+        lock (_profilesLock)
+        {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            Categories.GroupCreatedAtMs[g] = nowMs;
+        }
+    }
+
+    public void MarkGroupSeen(string? groupName)
+    {
+        if (string.IsNullOrWhiteSpace(groupName)) return;
+        lock (_profilesLock)
+        {
+            Categories.GroupSeenAtMs[groupName.Trim()] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            SaveAllProfilesAndMeta();
+        }
+    }
+
+    public void MarkProfileSeen(string? uuid)
+    {
+        if (string.IsNullOrWhiteSpace(uuid)) return;
+        lock (_profilesLock)
+        {
+            Categories.ProfileSeenAtMs[uuid.Trim()] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            SaveAllProfilesAndMeta();
+        }
     }
 
     public void CancelRedetectIp()
@@ -720,6 +819,66 @@ public sealed class AppController : IDisposable
             using var p = Process.Start(psi);
             p?.WaitForExit(5000);
             return p != null && p.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    private const string OvpnProgId = "MinabOpenVPN.OvpnFile";
+
+    public static bool IsOvpnFileAssociated()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe)) return false;
+            using var ext = Registry.CurrentUser.OpenSubKey(@"Software\Classes\.ovpn");
+            var progId = ext?.GetValue(null) as string;
+            if (!string.Equals(progId, OvpnProgId, StringComparison.OrdinalIgnoreCase))
+                return false;
+            using var cmd = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{OvpnProgId}\shell\open\command");
+            var cmdVal = cmd?.GetValue(null) as string ?? "";
+            return cmdVal.Contains(exe, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool RegisterOvpnFileAssociation()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+
+            using (var ext = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.ovpn"))
+            {
+                ext?.SetValue(null, OvpnProgId);
+                ext?.SetValue("Content Type", "application/x-openvpn-profile");
+                ext?.SetValue("PerceivedType", "text");
+            }
+            using (var prog = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{OvpnProgId}"))
+            {
+                prog?.SetValue(null, "OpenVPN Configuration File");
+            }
+            using (var icon = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{OvpnProgId}\DefaultIcon"))
+            {
+                icon?.SetValue(null, $"\"{exe}\",0");
+            }
+            using (var cmd = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{OvpnProgId}\shell\open\command"))
+            {
+                cmd?.SetValue(null, $"\"{exe}\" \"%1\"");
+            }
+
+            SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            return true;
         }
         catch
         {

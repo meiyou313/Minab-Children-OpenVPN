@@ -1875,19 +1875,157 @@ html[data-theme="dark"] .faq-tag {
   display: none !important;
 }
 
-.perapp-box {
-  margin-top: 8px;
-  padding: 10px;
-  border-radius: 12px;
+.perapp-card {
+  margin-top: 6px;
+  margin-bottom: 10px;
+  padding: 13px;
+  border-radius: 14px;
   border: 1px solid var(--divider);
   background: var(--surface-alt);
+}
+.perapp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.perapp-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.perapp-help-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  color: var(--indigo);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.perapp-help-btn:hover {
+  background: var(--indigo-tint);
+  border-color: var(--indigo);
+}
+.perapp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  color: var(--text-secondary);
+}
+.perapp-status-pill.live {
+  background: var(--connected-bg);
+  border-color: var(--connected-border);
+  color: var(--connected);
+}
+.perapp-status-pill.ready {
+  background: var(--indigo-tint);
+  border-color: var(--indigo-light);
+  color: var(--indigo-dark);
+}
+html[data-theme="dark"] .perapp-status-pill.ready {
+  color: var(--indigo-light);
+}
+.perapp-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.perapp-mode-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1.5px solid var(--card-border);
+  background: var(--surface);
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+.perapp-mode-btn:hover {
+  border-color: var(--indigo-light);
+}
+.perapp-mode-btn.active {
+  border-color: var(--indigo);
+  background: var(--indigo-tint);
+}
+.perapp-mode-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.perapp-mode-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.perapp-mode-btn.active .perapp-mode-name {
+  color: var(--indigo-dark);
+}
+html[data-theme="dark"] .perapp-mode-btn.active .perapp-mode-name {
+  color: var(--indigo-light);
+}
+.perapp-mode-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--indigo);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+}
+.perapp-mode-desc {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+.perapp-explainer {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.perapp-explainer strong {
+  color: var(--text-primary);
+}
+.perapp-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 9px;
 }
 .perapp-app-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
-  max-height: 200px;
+  max-height: 210px;
   overflow-y: auto;
 }
 .perapp-app-row {
@@ -1895,10 +2033,23 @@ html[data-theme="dark"] .faq-tag {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 9px;
+  padding: 7px 9px;
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--card-border);
+}
+.perapp-app-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--indigo-tint);
+  color: var(--indigo);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  flex-shrink: 0;
 }
 .perapp-app-meta {
   min-width: 0;
@@ -1935,5 +2086,79 @@ html[data-theme="dark"] .faq-tag {
 }
 html[data-theme="dark"] .perapp-split-pill {
   color: var(--indigo-light);
+}
+
+.global-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+.global-drop-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 28px 22px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 2px dashed var(--indigo);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+  text-align: center;
+}
+.global-drop-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: var(--indigo-tint);
+  color: var(--indigo);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: 700;
+}
+.global-drop-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.global-drop-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
+  flex-shrink: 0;
+  animation: minabNewPulse 1.8s ease-in-out infinite;
+}
+.new-group-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+@keyframes minabNewPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); opacity: 1; }
+  50% { box-shadow: 0 0 0 5px rgba(59, 130, 246, 0); opacity: 0.72; }
 }
 
