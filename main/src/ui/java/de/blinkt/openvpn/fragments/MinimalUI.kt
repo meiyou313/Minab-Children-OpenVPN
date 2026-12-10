@@ -41,6 +41,7 @@ import de.blinkt.openvpn.VpnProfile
 import de.blinkt.openvpn.VpnProfile.TYPE_KEYSTORE
 import de.blinkt.openvpn.VpnProfile.TYPE_USERPASS_KEYSTORE
 import de.blinkt.openvpn.activities.BaseActivity
+import de.blinkt.openvpn.activities.BulkImportActivity
 import de.blinkt.openvpn.activities.ConfigConverter
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.GlobalPreferences
