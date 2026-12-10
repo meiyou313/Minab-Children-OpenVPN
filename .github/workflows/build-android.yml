@@ -164,6 +164,14 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Flatten release assets & verify both platforms present
+        run: |
+          mkdir -p release-flat
+          find release-assets -type f -exec mv -f {} release-flat/ \;
+          ls -lh release-flat/
+          ls release-flat/*.apk >/dev/null
+          ls release-flat/*.zip >/dev/null
+
       - name: Extract version release notes from CHANGELOG.md
         run: |
           python3 - <<'PY'
@@ -184,4 +192,4 @@ jobs:
           draft: false
           prerelease: true
           body_path: release-notes.md
-          files: release-assets/*
+          files: release-flat/*
